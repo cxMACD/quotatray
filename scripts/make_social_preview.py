@@ -93,14 +93,12 @@ SOCIAL_HTML = """<!doctype html>
   }
   .dock-box {
     margin-top: 8px;
-    width: 454px;
+    width: 440px;
     height: 62px;
-    border-radius: 14px;
-    overflow: hidden;
-    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
+    filter: drop-shadow(0 18px 36px rgba(0, 0, 0, 0.45));
   }
   .dock-box iframe {
-    width: 454px;
+    width: 440px;
     height: 62px;
     border: none;
     background: transparent;
@@ -114,14 +112,12 @@ SOCIAL_HTML = """<!doctype html>
   }
   .v-strip {
     width: 68px;
-    height: 468px;
-    border-radius: 14px;
-    overflow: hidden;
-    box-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
+    height: 410px;
+    filter: drop-shadow(0 22px 44px rgba(0, 0, 0, 0.48));
   }
   .v-strip iframe {
     width: 68px;
-    height: 468px;
+    height: 410px;
     border: none;
     background: transparent;
   }
@@ -179,13 +175,13 @@ SOCIAL_HTML = """<!doctype html>
       <div>电量剩余 % / 已用 % 一键切换 · Pace Tick 时间刻度 · 7×24h 零卡死</div>
     </div>
     <div class="dock-box">
-      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=frost-glass&orient=horizontal"></iframe>
+      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=frost-glass&orient=horizontal&hide=account:1"></iframe>
     </div>
   </div>
 
   <div class="visuals">
     <div class="v-strip">
-      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=obsidian-glass&orient=vertical"></iframe>
+      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=obsidian-glass&orient=vertical&hide=codebuddy,account:1"></iframe>
     </div>
     <div class="popover">
       <iframe allowtransparency="true" src="/index.html?demo=1&theme=obsidian-glass&mode=remaining"></iframe>

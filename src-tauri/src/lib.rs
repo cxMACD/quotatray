@@ -1,4 +1,5 @@
 mod alerts;
+mod app_icons;
 mod cache;
 mod config;
 mod dpapi;
@@ -132,10 +133,15 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
 #[tauri::command]
 fn resize_capsule(app: AppHandle, width: f64, height: f64) {
     if let Some(w) = app.get_webview_window("capsule") {
-        let cw = width.clamp(58.0, 720.0);
-        let ch = height.clamp(48.0, 560.0);
+        let cw = width.clamp(36.0, 980.0);
+        let ch = height.clamp(36.0, 900.0);
         let _ = w.set_size(Size::Logical(LogicalSize::new(cw, ch)));
     }
+}
+
+#[tauri::command]
+fn get_local_app_icons() -> std::collections::HashMap<String, String> {
+    app_icons::get_cached_icons()
 }
 
 #[tauri::command]
@@ -319,6 +325,7 @@ fn sync_capsule_window(
         )
         .title("QuotaTray Capsule")
         .inner_size(CAPSULE_W, CAPSULE_H)
+        .min_inner_size(36.0, 36.0)
         .decorations(false)
         .transparent(true)
         .resizable(false)
@@ -672,6 +679,7 @@ pub fn run() {
             get_autostart,
             set_autostart,
             resize_capsule,
+            get_local_app_icons,
             config_path,
             check_update,
             install_update

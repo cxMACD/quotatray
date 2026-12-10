@@ -71,6 +71,7 @@ export interface Config {
   hotkey: string;
   autoDiscover: boolean;
   disabled: string[];
+  capsuleHidden: string[];
   cursorToken?: string | null;
   traeToken?: string | null;
   traeRegion: string;

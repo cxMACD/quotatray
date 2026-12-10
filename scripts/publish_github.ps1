@@ -1,6 +1,6 @@
 param(
   [string]$RepoName = "quotatray",
-  [string]$Tag = "v1.0.0",
+  [string]$Tag = "v1.0.1",
   [ValidateSet("public", "private")]
   [string]$Visibility = "public",
   [switch]$DryRun

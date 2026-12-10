@@ -3,6 +3,17 @@
 All notable changes to **QuotaTray** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-12-10
+
+### Added & Improved
+- **Visual App Selector & Zero-Gap Intrinsic Dock Bar**:
+  - Choose exactly which apps appear on the desktop Dock/Tab Bar (`标签栏显示的应用`, with 1-click `全选 / All` & `仅百分比 / Quota %` quick filters, plus right-click any icon on the bar to hide it instantly) and in the main panel (`主面板监控与显示的应用`).
+  - Unchecked apps are completely omitted from the DOM and `.dock-strip` shrinks intrinsically (`width: max-content` + `ResizeObserver` window hug) with **0px of empty placeholder space**.
+  - Eliminated Blink `:root { color-scheme: dark }` opaque `#121212` canvas backdrop on Windows WebView2 transparent dark-glass windows.
+- **Authentic Official App Icons + Windows Native Installed Icon Extractor (`app_icons.rs` & `BrandIcon.tsx`)**:
+  - Automatically extracts pixel-authentic native desktop icons from locally installed Windows shortcuts/apps (`Antigravity`, `Claude`, `Trae`, `Qoder`, `WorkBuddy`, `ZCode`, `Cursor`) at runtime via Win32 `SHGetFileInfoW` + 32-bit ARGB DIB rendering (zero copyrighted bitmaps stored in repo).
+  - Completely redesigned all 17 built-in vector brand marks to match official silhouettes (`Antigravity` rainbow arch, `Trae` pixel-visor, `Qoder` interlocking Q-loop, `WorkBuddy` cat-ear robot, `ZCode` 3D ribbon `Z`, `Cursor` 3D cube, `OpenAI/Codex` 6-loop knot, `DeepSeek` whale, etc.).
+
 ## [1.0.0] - 2026-12-10
 
 ### Added

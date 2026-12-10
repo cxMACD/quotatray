@@ -17,6 +17,7 @@ const urlTheme = params.get("theme") as ThemeId | null;
 const urlMode = params.get("mode") as DisplayMode | null;
 const urlOrient = params.get("orient") as CapsuleOrientation | null;
 const urlLang = params.get("lang") as LangId | null;
+const urlHide = params.get("hide");
 
 function applyTheme(theme: ThemeId) {
   let resolved: Exclude<ThemeId, "system"> = "obsidian-glass";
@@ -57,6 +58,7 @@ export default function App() {
     ...(urlMode ? { displayMode: urlMode } : {}),
     ...(urlOrient ? { capsuleOrientation: urlOrient } : {}),
     ...(urlLang ? { lang: urlLang } : {}),
+    ...(urlHide ? { capsuleHidden: urlHide.split(",").filter(Boolean) } : {}),
   });
   const [now, setNow] = useState(Date.now());
   const [availableUpdate, setAvailableUpdate] = useState<string | null>(null);
@@ -119,7 +121,12 @@ export default function App() {
 
     invoke<Config>("get_config")
       .then((c) => {
-        setConfig(c);
+        setConfig({
+          ...DEFAULT_CONFIG,
+          ...c,
+          disabled: c.disabled ?? [],
+          capsuleHidden: c.capsuleHidden ?? [],
+        });
         applyTheme(c.theme);
       })
       .catch(() => {});
@@ -130,7 +137,12 @@ export default function App() {
       setNow(Date.now());
     });
     const unCfg = listen<Config>("config-updated", (e) => {
-      setConfig(e.payload);
+      setConfig({
+        ...DEFAULT_CONFIG,
+        ...e.payload,
+        disabled: e.payload.disabled ?? [],
+        capsuleHidden: e.payload.capsuleHidden ?? [],
+      });
       applyTheme(e.payload.theme);
     });
 
@@ -210,14 +222,15 @@ export default function App() {
     el.style.setProperty("--my", `${e.clientY}px`);
   };
 
+  const disabledSet = useMemo(() => new Set(config.disabled ?? []), [config.disabled]);
   const sorted = useMemo(() => sortSnapshots(snaps), [snaps]);
   const active = useMemo(
-    () => sorted.filter((s) => s.status.kind !== "notConfigured"),
-    [sorted],
+    () => sorted.filter((s) => !disabledSet.has(s.id) && s.status.kind !== "notConfigured"),
+    [sorted, disabledSet],
   );
   const inactive = useMemo(
-    () => sorted.filter((s) => s.status.kind === "notConfigured"),
-    [sorted],
+    () => sorted.filter((s) => !disabledSet.has(s.id) && s.status.kind === "notConfigured"),
+    [sorted, disabledSet],
   );
   const lastFetched = snaps.reduce((m, s) => Math.max(m, s.fetchedAt), 0);
 
@@ -360,10 +373,12 @@ export default function App() {
       {drawerOpen ? (
         <Settings
           initial={config}
+          allSnaps={sorted}
           inactive={inactive}
           demo={demo}
           onThemePreview={applyTheme}
           onLangPreview={(nextLang) => setConfig((prev) => ({ ...prev, lang: nextLang }))}
+          onConfigPreview={(previewCfg) => setConfig(previewCfg)}
           onCancel={() => {
             applyTheme(config.theme);
             setDrawerOpen(false);

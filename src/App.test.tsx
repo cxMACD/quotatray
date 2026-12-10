@@ -178,9 +178,36 @@ describe("QuotaTray v0.3 Frosted Glass & Multi-Agent Dock System", () => {
     expect(strip.classList.contains("ghosted")).toBe(false);
 
     // Flip orientation to vertical
+    const handleUpdate = (next: Config) => {
+      latestCfg = next;
+    };
     fireEvent.click(screen.getByLabelText("切换横竖方向"));
     expect(latestCfg.capsuleOrientation).toBe("vertical");
-    rerender(<MiniCapsule snaps={snaps} config={latestCfg} inTauri={false} />);
+    rerender(<MiniCapsule snaps={snaps} config={latestCfg} inTauri={false} onUpdateConfig={handleUpdate} />);
     expect((container.querySelector(".dock-strip") as HTMLElement).classList.contains("vertical")).toBe(true);
+
+    // Unchecking / right-clicking an app removes its slot DOM node completely (zero placeholder gap)
+    expect(container.querySelectorAll("button.dock-slot").length).toBe(2);
+    fireEvent.contextMenu(container.querySelectorAll("button.dock-slot")[0]);
+    expect(latestCfg.capsuleHidden).toContain("antigravity");
+    rerender(<MiniCapsule snaps={snaps} config={latestCfg} inTauri={false} onUpdateConfig={handleUpdate} />);
+    expect(container.querySelectorAll("button.dock-slot").length).toBe(1);
+    expect(screen.queryByText("11%")).toBeNull();
+    expect(screen.getByText("75%")).toBeTruthy();
+  });
+
+  it("allows picking which apps display in Settings and removes unchecked apps immediately", () => {
+    const { container } = render(<App />);
+    expect(screen.getByText("WorkBuddy")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("设置"));
+    // Find WorkBuddy chip in Displayed Apps and toggle it off
+    const wbChips = screen.getAllByText("WorkBuddy");
+    fireEvent.click(wbChips[wbChips.length - 1]);
+    fireEvent.click(screen.getByText("保存并生效"));
+
+    // WorkBuddy card is completely removed from the main list
+    expect(screen.queryByText("WorkBuddy")).toBeNull();
+    expect(container.querySelectorAll(".q-card").length).toBe(6);
   });
 });

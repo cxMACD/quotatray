@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AccountType, Config, CustomAccount, LangId, ProviderSnapshot, ThemeId, UpdateInfo } from "./types";
 import { localizeBackendText, resolveLang, themeLabel } from "./i18n";
+import { BrandIcon } from "./BrandIcon";
 
 export const DEFAULT_CONFIG: Config = {
   theme: "obsidian-glass",
@@ -18,6 +19,7 @@ export const DEFAULT_CONFIG: Config = {
   hotkey: "Alt+Q",
   autoDiscover: true,
   disabled: [],
+  capsuleHidden: [],
   cursorToken: null,
   traeToken: null,
   traeRegion: "cn",
@@ -63,22 +65,31 @@ const THEME_IDS: ThemeId[] = [
 
 export function Settings({
   initial,
+  allSnaps = [],
   inactive,
   demo,
   onThemePreview,
   onLangPreview,
+  onConfigPreview,
   onSaved,
   onCancel,
 }: {
   initial: Config | null;
+  allSnaps?: ProviderSnapshot[];
   inactive: ProviderSnapshot[];
   demo: boolean;
   onThemePreview: (theme: ThemeId) => void;
   onLangPreview?: (lang: LangId) => void;
+  onConfigPreview?: (next: Config) => void;
   onSaved: (c: Config) => void;
   onCancel: () => void;
 }) {
-  const [cfg, setCfg] = useState<Config>(initial ?? DEFAULT_CONFIG);
+  const [cfg, setCfg] = useState<Config>({
+    ...DEFAULT_CONFIG,
+    ...(initial ?? {}),
+    disabled: initial?.disabled ?? [],
+    capsuleHidden: initial?.capsuleHidden ?? [],
+  });
   const [pollInput, setPollInput] = useState<string>(String((initial ?? DEFAULT_CONFIG).pollMinutes));
   const [warnInput, setWarnInput] = useState<string>(String((initial ?? DEFAULT_CONFIG).warnPercent));
   const [critInput, setCritInput] = useState<string>(String((initial ?? DEFAULT_CONFIG).criticalPercent));
@@ -115,12 +126,71 @@ export function Settings({
   };
 
   const toggleChannel = (id: string) => {
-    setCfg({
-      ...cfg,
-      disabled: cfg.disabled.includes(id)
-        ? cfg.disabled.filter((d) => d !== id)
-        : [...cfg.disabled, id],
-    });
+    const nextDisabled = cfg.disabled.includes(id)
+      ? cfg.disabled.filter((d) => d !== id)
+      : [...cfg.disabled, id];
+    const next = { ...cfg, disabled: nextDisabled };
+    setCfg(next);
+    onConfigPreview?.(next);
+  };
+
+  const toggleDockApp = (id: string) => {
+    const cur = cfg.capsuleHidden ?? [];
+    const nextHidden = cur.includes(id)
+      ? cur.filter((h) => h !== id)
+      : [...cur, id];
+    const next = { ...cfg, capsuleHidden: nextHidden };
+    setCfg(next);
+    onConfigPreview?.(next);
+  };
+
+  // Build unified list of ALL selectable apps (built-in + discovered cc-switch + custom accounts)
+  const allSelectableApps = useMemo(() => {
+    const seen = new Set<string>();
+    const list: { id: string; rawName: string; label: string; isOk: boolean; hasPct: boolean }[] = [];
+
+    for (const s of allSnaps) {
+      if (s.id === "config" || seen.has(s.id)) continue;
+      seen.add(s.id);
+      list.push({
+        id: s.id,
+        rawName: s.name,
+        label: localizeBackendText(s.name, lang),
+        isOk: s.status.kind === "ok" && s.windows.length > 0,
+        hasPct: s.windows.some((w) => w.usedPercent != null),
+      });
+    }
+
+    for (const [id, zhLabel, enLabel] of BUILTIN_CHANNELS) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      list.push({
+        id,
+        rawName: zhLabel,
+        label: isEn ? enLabel : zhLabel,
+        isOk: false,
+        hasPct: false,
+      });
+    }
+    return list;
+  }, [allSnaps, lang, isEn]);
+
+  const dockCandidateApps = useMemo(
+    () => allSelectableApps.filter((a) => a.isOk && !cfg.disabled.includes(a.id)),
+    [allSelectableApps, cfg.disabled],
+  );
+
+  const selectAllDockApps = () => {
+    const next = { ...cfg, capsuleHidden: [] };
+    setCfg(next);
+    onConfigPreview?.(next);
+  };
+
+  const selectPctOnlyDockApps = () => {
+    const nonPctIds = dockCandidateApps.filter((a) => !a.hasPct).map((a) => a.id);
+    const next = { ...cfg, capsuleHidden: nonPctIds };
+    setCfg(next);
+    onConfigPreview?.(next);
   };
 
   const handleTheme = (theme: ThemeId) => {
@@ -360,6 +430,44 @@ export function Settings({
               </button>
             </div>
           </div>
+
+          {dockCandidateApps.length > 0 && (
+            <div className="app-picker-block">
+              <div className="app-picker-head">
+                <span>
+                  {isEn
+                    ? "Apps on Dock Bar (unchecked removed, 0 gap)"
+                    : "标签栏显示的应用（取消勾选即彻底移除不留空）"}
+                </span>
+                <div className="quick-filter-btns">
+                  <button type="button" className="btn-mini" onClick={selectAllDockApps}>
+                    {isEn ? "All" : "全选"}
+                  </button>
+                  <button type="button" className="btn-mini" onClick={selectPctOnlyDockApps}>
+                    {isEn ? "Quota %" : "仅百分比"}
+                  </button>
+                </div>
+              </div>
+              <div className="app-chip-grid">
+                {dockCandidateApps.map((app) => {
+                  const shown = !(cfg.capsuleHidden ?? []).includes(app.id);
+                  return (
+                    <button
+                      key={app.id}
+                      type="button"
+                      className={`app-pick-chip ${shown ? "selected" : "unselected"}`}
+                      onClick={() => toggleDockApp(app.id)}
+                      aria-pressed={shown}
+                    >
+                      <BrandIcon id={app.id} name={app.rawName} size={17} />
+                      <span className="app-pick-name">{app.label}</span>
+                      <span className="app-pick-mark">{shown ? "✓" : ""}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
 
         <section className="s-group">
@@ -531,17 +639,32 @@ export function Settings({
             <span>{isEn ? "Launch at Windows login in system tray" : "开机自动启动并常驻托盘"}</span>
           </label>
 
-          <div className="channel-grid">
-            {BUILTIN_CHANNELS.map(([id, zhLabel, enLabel]) => (
-              <label key={id} className="check-row compact">
-                <input
-                  type="checkbox"
-                  checked={!cfg.disabled.includes(id)}
-                  onChange={() => toggleChannel(id)}
-                />
-                <span>{isEn ? enLabel : zhLabel}</span>
-              </label>
-            ))}
+          <div className="app-picker-block">
+            <div className="app-picker-head">
+              <span>
+                {isEn
+                  ? "Displayed Apps in Main Panel & Monitoring"
+                  : "主面板监控与显示的应用（点击图标启用/隐藏）"}
+              </span>
+            </div>
+            <div className="app-chip-grid">
+              {allSelectableApps.map((app) => {
+                const enabled = !cfg.disabled.includes(app.id);
+                return (
+                  <button
+                    key={app.id}
+                    type="button"
+                    className={`app-pick-chip ${enabled ? "selected" : "unselected"}`}
+                    onClick={() => toggleChannel(app.id)}
+                    aria-pressed={enabled}
+                  >
+                    <BrandIcon id={app.id} name={app.rawName} size={17} />
+                    <span className="app-pick-name">{app.label}</span>
+                    <span className="app-pick-mark">{enabled ? "✓" : ""}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
 

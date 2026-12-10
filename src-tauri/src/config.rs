@@ -30,8 +30,10 @@ pub struct Config {
     pub hotkey: String,
     /// Automatically read-only scan `~/.cc-switch/cc-switch.db` and CLI configs for upstream quotas.
     pub auto_discover: bool,
-    /// Provider IDs explicitly switched off by the user.
+    /// Provider IDs explicitly switched off globally by the user.
     pub disabled: Vec<String>,
+    /// Provider IDs hidden specifically from the desktop dock/tab bar (capsule) while still monitored in the main panel.
+    pub capsule_hidden: Vec<String>,
     /// Optional pasted tokens for IDEs that encrypt local state DBs.
     pub cursor_token: Option<String>,
     pub trae_token: Option<String>,
@@ -64,6 +66,7 @@ impl Default for Config {
             hotkey: "Alt+Q".into(),
             auto_discover: true,
             disabled: vec![],
+            capsule_hidden: vec![],
             cursor_token: None,
             trae_token: None,
             trae_region: "cn".into(),

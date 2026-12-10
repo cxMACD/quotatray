@@ -51,14 +51,15 @@ SHOWCASE_HTML = """<!doctype html>
     gap: 6px;
   }
   .h-dock-frame {
-    width: 454px;
+    width: 440px;
     height: 62px;
-    border-radius: 14px;
-    overflow: hidden;
-    box-shadow: 0 16px 38px rgba(8, 12, 22, 0.36);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    filter: drop-shadow(0 16px 34px rgba(8, 12, 22, 0.42));
   }
   .h-dock-frame iframe {
-    width: 454px;
+    width: 440px;
     height: 62px;
     border: none;
     background: transparent;
@@ -94,14 +95,15 @@ SHOWCASE_HTML = """<!doctype html>
   }
   .v-dock-wrap {
     width: 68px;
-    height: 468px;
-    border-radius: 14px;
-    overflow: hidden;
-    box-shadow: 0 20px 48px rgba(6, 9, 18, 0.44);
+    height: 410px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    filter: drop-shadow(0 20px 42px rgba(6, 9, 18, 0.46));
   }
   .v-dock-wrap iframe {
     width: 68px;
-    height: 468px;
+    height: 410px;
     border: none;
     background: transparent;
     display: block;
@@ -144,9 +146,9 @@ SHOWCASE_HTML = """<!doctype html>
 
   <div class="top-dock">
     <div class="h-dock-frame">
-      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=frost-glass&orient=horizontal"></iframe>
+      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=frost-glass&orient=horizontal&hide=account:1"></iframe>
     </div>
-    <div class="caption">Multi-Agent Horizontal Dock · 横向多图标防挡胶囊条（鼠标移入自动幽灵半透明）</div>
+    <div class="caption">Multi-Agent Horizontal Dock · 自选显示应用（取消勾选即紧缩零留空 · 鼠标移入幽灵避让）</div>
   </div>
 
   <div class="main-stage">
@@ -159,9 +161,9 @@ SHOWCASE_HTML = """<!doctype html>
 
     <div class="col">
       <div class="v-dock-wrap">
-        <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=obsidian-glass&orient=vertical"></iframe>
+        <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=obsidian-glass&orient=vertical&hide=codebuddy,account:1"></iframe>
       </div>
-      <div class="caption">纵向侧边条</div>
+      <div class="caption">纵向自选条</div>
     </div>
 
     <div class="col">

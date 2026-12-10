@@ -137,7 +137,7 @@ export const I18N = {
     dockOnlineShort: "在线",
     dockOpenQuotaTray: "打开 QuotaTray",
     dockSlotTip: (name: string, isRem: boolean, badge: string) =>
-      `${name} (${isRem ? "剩余" : "已用"} ${badge}) · 点击展开`,
+      `${name} (${isRem ? "剩余" : "已用"} ${badge}) · 左键展开 / 右键从标签栏移除`,
     dockGhostOnTip: "编码防挡避让已开启（鼠标移入变半透明）",
     dockGhostOffTip: "开启编码防挡半透明避让",
     dockGhostAria: "切换防挡避让",
@@ -181,7 +181,7 @@ export const I18N = {
     dockOnlineShort: "ON",
     dockOpenQuotaTray: "Open QuotaTray",
     dockSlotTip: (name: string, isRem: boolean, badge: string) =>
-      `${name} (${badge} ${isRem ? "left" : "used"}) · Click to expand`,
+      `${name} (${badge} ${isRem ? "left" : "used"}) · Left-click expand / Right-click hide`,
     dockGhostOnTip: "Ghost dodge ON (fades on hover so code stays visible)",
     dockGhostOffTip: "Enable coding ghost dodge on hover",
     dockGhostAria: "Toggle ghost dodge",

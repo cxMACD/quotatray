@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { CapsuleOrientation, Config, DisplayMode, ProviderSnapshot } from "./types";
 import { level } from "./pace";
@@ -16,13 +16,17 @@ interface DockSlot {
 
 function buildSlots(
   snaps: ProviderSnapshot[],
+  disabled: string[],
+  capsuleHidden: string[],
   displayMode: DisplayMode,
   warn: number,
   critical: number,
   lang: ResolvedLang,
 ): DockSlot[] {
+  const hiddenSet = new Set([...(disabled ?? []), ...(capsuleHidden ?? [])]);
   const slots: DockSlot[] = [];
   for (const s of snaps) {
+    if (hiddenSet.has(s.id)) continue;
     if (s.status.kind !== "ok" || s.windows.length === 0) continue;
 
     let tightestUsed: number | null = null;
@@ -61,7 +65,7 @@ function buildSlots(
         lv: "ok",
       });
     }
-    if (slots.length >= 6) break;
+    if (slots.length >= 12) break;
   }
   return slots;
 }
@@ -79,27 +83,74 @@ export function MiniCapsule({
 }) {
   const [hovered, setHovered] = useState(false);
   const [controlsHovered, setControlsHovered] = useState(false);
+  const stripRef = useRef<HTMLDivElement | null>(null);
   const lang = resolveLang(config.lang);
   const t = I18N[lang];
 
   const slots = useMemo(
-    () => buildSlots(snaps, config.displayMode, config.warnPercent, config.criticalPercent, lang),
-    [snaps, config.displayMode, config.warnPercent, config.criticalPercent, lang],
+    () =>
+      buildSlots(
+        snaps,
+        config.disabled ?? [],
+        config.capsuleHidden ?? [],
+        config.displayMode,
+        config.warnPercent,
+        config.criticalPercent,
+        lang,
+      ),
+    [
+      snaps,
+      config.disabled,
+      config.capsuleHidden,
+      config.displayMode,
+      config.warnPercent,
+      config.criticalPercent,
+      lang,
+    ],
   );
 
   const isVertical = config.capsuleOrientation === "vertical";
-  const count = Math.max(1, slots.length);
+
+  // Measure the exact intrinsic bounding box of `.dock-strip` so unchecked apps leave 0px of empty space!
+  const syncWindowToIntrinsicBounds = () => {
+    if (!inTauri || !stripRef.current) return;
+    const rect = stripRef.current.getBoundingClientRect();
+    const width = Math.max(40, Math.ceil(rect.width));
+    const height = Math.max(40, Math.ceil(rect.height));
+    invoke("resize_capsule", { width, height }).catch(() => {});
+  };
+
+  useLayoutEffect(() => {
+    syncWindowToIntrinsicBounds();
+  }, [inTauri, isVertical, slots.length, lang, config.displayMode]);
 
   useEffect(() => {
-    if (!inTauri) return;
-    const width = isVertical ? 68 : count * 56 + 94;
-    const height = isVertical ? count * 62 + 96 : 62;
-    invoke("resize_capsule", { width, height }).catch(() => {});
-  }, [inTauri, isVertical, count]);
+    if (!inTauri || !stripRef.current || typeof ResizeObserver === "undefined") return;
+    const obs = new ResizeObserver(() => {
+      syncWindowToIntrinsicBounds();
+    });
+    obs.observe(stripRef.current);
+    return () => obs.disconnect();
+  }, [inTauri]);
 
   const openPopover = () => {
     if (inTauri) {
       invoke("toggle_popover_cmd").catch(() => {});
+    }
+  };
+
+  const hideSlotFromBar = (e: React.MouseEvent, id: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const curHidden = config.capsuleHidden ?? [];
+    if (curHidden.includes(id)) return;
+    const next: Config = {
+      ...config,
+      capsuleHidden: [...curHidden, id],
+    };
+    onUpdateConfig?.(next);
+    if (inTauri) {
+      invoke("save_config", { cfg: next }).catch(() => {});
     }
   };
 
@@ -124,6 +175,7 @@ export function MiniCapsule({
 
   return (
     <div
+      ref={stripRef}
       className={`dock-strip ${isVertical ? "vertical" : "horizontal"} ${ghostDimmed ? "ghosted" : ""}`}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => {
@@ -143,20 +195,15 @@ export function MiniCapsule({
         </svg>
       </div>
 
-      <div className="dock-slots">
-        {slots.length === 0 ? (
-          <button type="button" className="dock-slot" onClick={openPopover} title={t.dockOpenQuotaTray}>
-            <BrandIcon id="antigravity" name="Antigravity" size={26} />
-            <span className="dock-pct">--</span>
-            <div className="dock-bar"><div className="dock-bar-fill ok" style={{ width: "100%" }} /></div>
-          </button>
-        ) : (
-          slots.map((slot) => (
+      {slots.length > 0 && (
+        <div className="dock-slots">
+          {slots.map((slot) => (
             <button
               type="button"
               key={slot.id}
               className="dock-slot"
               onClick={openPopover}
+              onContextMenu={(e) => hideSlotFromBar(e, slot.id)}
               title={t.dockSlotTip(slot.name, config.displayMode === "remaining", slot.badgeText)}
             >
               <BrandIcon id={slot.id} name={slot.rawName} size={26} />
@@ -168,9 +215,9 @@ export function MiniCapsule({
                 />
               </div>
             </button>
-          ))
-        )}
-      </div>
+          ))}
+        </div>
+      )}
 
       <div
         className="dock-controls"
