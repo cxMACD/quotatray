@@ -2,11 +2,15 @@ name: Bug Report / 问题反馈
 description: Report a quota parsing bug, UI glitch, or connection issue / 反馈额度解析异常、界面问题或断线错误
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        💡 **您也可以直接发送邮件反馈 Bug / You can also email bug reports directly to:** [`342175320@qq.com`](mailto:342175320@qq.com)
   - type: input
     id: version
     attributes:
       label: QuotaTray Version / 软件版本
-      placeholder: "v0.3.0"
+      placeholder: "v1.1.0"
     validations:
       required: true
   - type: input

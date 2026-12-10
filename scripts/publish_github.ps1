@@ -11,7 +11,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
 
 $Version = $Tag.TrimStart("v")
-$Description = "Frosted-glass local AI quota & Coding Plan monitor for Windows (MIT) - Antigravity, Claude Code, Codex, Trae, Qoder, ZCode, WorkBuddy, Cursor, Copilot, GLM, MiniMax, Kimi & API relays."
+$Description = "Frosted-glass local AI quota & Coding Plan monitor for Windows & macOS (MIT) - Antigravity, ChatGPT/Dots, Grok, Muse, Volcengine, Bailian, Claude, Codex, Trae, Qoder, Cursor. Bug feedback: 342175320@qq.com"
 $Topics = @(
   "ai",
   "quota-monitor",

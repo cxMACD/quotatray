@@ -2,11 +2,12 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 [![Platform: Windows & macOS](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0078d4.svg)](#安装与下载)
-[![Release: v1.0.0](https://img.shields.io/badge/Release-v1.0.0-10b981.svg)](CHANGELOG.md)
+[![Release: v1.1.0](https://img.shields.io/badge/Release-v1.1.0-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
+[![Bug 反馈邮箱](https://img.shields.io/badge/Bug%20%E5%8F%8D%E9%A6%88-342175320%40qq.com-ec4899.svg)](mailto:342175320@qq.com)
 
 **及时 · 小巧 · 丝滑 · 久跑不死的 Windows & macOS 毛玻璃本地 AI 额度监控器（MIT 开源）。**
-一个 `388 × 540` 真透明毛玻璃托盘悬浮窗 + **横竖双形态多图标防挡桌面胶囊条**（`Alt+Q`），一站式监控 **16+ 国内外 AI 编程工具、Coding Plan 与 API 余额**：**Antigravity（反重力）**、**Trae / Trae CN**、**Qoder / Qoder CN**、**智谱 ZCode**、**腾讯 WorkBuddy / CodeBuddy**、**Claude Code**、**OpenAI Codex**、**Cursor**、**GitHub Copilot**、**Gemini CLI**、**智谱 GLM / MiniMax / Kimi 编程套餐**、**`cc-switch` / New-API 中转站** 及 **DeepSeek / 硅基流动 / OpenRouter / Moonshot**。
+一个 `388 × 540` 真透明毛玻璃托盘悬浮窗 + **白名单自选横竖双形态桌面胶囊标签栏**（`Alt+Q`），一站式监控 **20+ 国内外 AI 编程工具、网页常驻智能体、Coding Plan 与 API 余额**：**Antigravity（反重力）**、**ChatGPT & OpenAI Dots**、**xAI Grok / Grok Bot**、**Meta Muse**、**火山方舟 Coding Plan**、**阿里云百炼 Token/Coding Plan**、**Trae / Trae CN**、**Qoder / Qoder CN**、**智谱 ZCode**、**腾讯 WorkBuddy / CodeBuddy**、**Claude Code**、**OpenAI Codex**、**Cursor**、**GitHub Copilot**、**Gemini CLI**、**智谱 GLM / MiniMax / Kimi 编程套餐** 及 **DeepSeek / 硅基流动 / OpenRouter / Moonshot**。
 
 [English](README.md)
 
@@ -45,11 +46,11 @@
 
 | 安装包格式 | 平台架构 | 适用场景 |
 |---|---|---|
-| `QuotaTray_1.0.0_x64-setup.exe` | Windows 10/11 x64 (~5.1 MB) | 标准向导安装版（推荐 Windows 日常使用） |
-| `QuotaTray_1.0.0_x64_portable.zip` | Windows 10/11 x64 (~4.2 MB) | 免安装绿色单文件便携版（解压即用） |
-| `QuotaTray_1.0.0_x64_en-US.msi` | Windows 10/11 x64 (~6.4 MB) | 企业级 MSI 部署安装包 |
-| `QuotaTray_1.0.0_aarch64.dmg` | macOS Apple Silicon (M1~M4) | macOS 顶部菜单栏毛玻璃版（Apple 芯片） |
-| `QuotaTray_1.0.0_x64.dmg` | macOS Intel (`x86_64`) | macOS 顶部菜单栏毛玻璃版（Intel 芯片） |
+| `QuotaTray_1.1.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 标准向导安装版（推荐 Windows 日常使用） |
+| `QuotaTray_1.1.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | 免安装绿色单文件便携版（解压即用） |
+| `QuotaTray_1.1.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 企业级 MSI 部署安装包 |
+| `QuotaTray_1.1.0_aarch64.dmg` | macOS Apple Silicon (M1~M4) | macOS 顶部菜单栏毛玻璃版（Apple 芯片） |
+| `QuotaTray_1.1.0_x64.dmg` | macOS Intel (`x86_64`) | macOS 顶部菜单栏毛玻璃版（Intel 芯片） |
 
 > 启动后自动常驻系统托盘与桌面多图标防挡胶囊条，随时按 **`Alt+Q`** 一键呼出/收起额度面板。
 
@@ -69,6 +70,12 @@ quotatray status --json   # 输出 JSON 供脚本或状态栏调用
 - **Windows DPAPI 系统级凭据加密落盘**：用户在设置中填入的 API Key 与 IDE Session Token 自动通过 **Windows 原生 DPAPI (`CryptProtectData`)** 绑定当前登录账户加密存储（磁盘零明文，旧版明文配置首次启动自动升级加密；macOS/Unix 强制 `0600` 权限隔离）。
 - **GitHub Releases 一键校验在线更新**：内置在线更新器支持在设置面板一键检查新版本，自动下载并校验 `SHA256SUMS.txt` 完整性哈希后拉起升级。
 - **敏感凭据全场景脱敏**：所有报错提示与终端输出自动擦除 JSON、URL 参数与请求头中的 `sk-*`、JWT、PAT 与 Cookie。
+
+## 问题与 Bug 反馈联系
+
+使用中遇到任何 Bug、额度解析偏差或希望适配新平台，欢迎直接反馈：
+- **反馈邮箱**：[**342175320@qq.com**](mailto:342175320@qq.com)
+- **GitHub Issues**：[提交 Issue](../../issues/new/choose)
 
 ## 许可证
 

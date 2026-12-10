@@ -12,12 +12,13 @@
 
 | Version | Supported |
 | --- | --- |
-| `1.0.x` | Yes |
-| `< 1.0.0` | Upgrade to `1.0.0+` |
+| `1.1.x` / `1.0.x` | Yes |
+| `< 1.0.0` | Upgrade to `1.1.0+` |
 
-## Reporting a Vulnerability
+## Reporting a Vulnerability / Bug & 安全反馈
 
-If you discover a security issue (for example, an unredacted credential pattern in an error path or an unsafe URL handling edge case):
+If you discover a security issue or critical bug:
 
-- Please open a [GitHub Security Advisory](../../security/advisories/new) (private vulnerability reporting) instead of posting real tokens or exploit details in a public issue.
+- **Email**: [**342175320@qq.com**](mailto:342175320@qq.com)
+- Or open a [GitHub Security Advisory](../../security/advisories/new) (private vulnerability reporting) instead of posting real tokens or exploit details in a public issue.
 - Include reproduction steps and affected provider module; we aim to triage within **48 hours**.
