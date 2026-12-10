@@ -1,18 +1,26 @@
-//! Turbo Browser launcher, Manifest V3 dual-world (`MAIN` XHR/Fetch hook + `ISOLATED` DOM scanner)
-//! companion sync extension, and full-frame HTTP loopback quota bridge (`127.0.0.1:19321`).
+//! Turbo Browser zero-window background credential reader (CDP headless mirror) +
+//! live Manifest V3 companion sync extension & loopback bridge (`127.0.0.1:19321`).
 //!
-//! Guarantees:
-//! - Never spawns Tauri's embedded `WebviewWindow` automated browser (zero UI-thread deadlock).
-//! - Automatically loads `QuotaTray Turbo Sync` into `turbo.exe` via persistent `--user-data-dir` +
-//!   `--load-extension` whenever the user's default Turbo profile does not already have the extension,
-//!   so clicking "Sync via Turbo" works on the VERY FIRST CLICK without manual extension installation!
+//! Core Design ("我有现成的登录凭证网页，为什么不调取，要开新网页"):
+//! 1. **Zero-Window Silent Sync (`sync_headless_from_existing_turbo`)**:
+//!    Snapshots ONLY `Local State` + `Default\Network\Cookies` from the user's already-running
+//!    Turbo Browser (`%LOCALAPPDATA%\Turbo\User Data`, using direct copy or Win32 `Win32_ShadowCopy`
+//!    when locked by running `turbo.exe`), launches an invisible `--headless=new` `turbo.exe` worker
+//!    (`CREATE_NO_WINDOW`, zero taskbar or screen popups), evaluates the authenticated quota APIs /
+//!    DOM over loopback CDP WebSocket (`127.0.0.1`), saves all quotas to `web-quotas.json`, and
+//!    cleans up the temporary mirror directory immediately.
+//! 2. **Optional Interactive Login (`open_url_in_turbo`)**:
+//!    Only called when the user explicitly clicks "去浏览器登录 ↗" for an account that has no active
+//!    session yet, configuring `restore_on_startup: 1` so even session-only cookies (like Alibaba Cloud)
+//!    persist to disk for future zero-window silent refreshes.
 
 use crate::config::{app_home_dir, atomic_write};
 use crate::model::now_ms;
 use crate::providers::web_agents;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -20,6 +28,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
 pub const BRIDGE_PORT: u16 = 19321;
+static HEADLESS_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub fn extension_dir() -> PathBuf {
     app_home_dir().join("turbo-extension")
@@ -90,17 +99,18 @@ pub fn find_turbo_executable() -> Option<PathBuf> {
     None
 }
 
-/// Checks whether the user has manually loaded `QuotaTray Turbo Sync` into their default Turbo Browser profile.
+#[cfg(windows)]
+fn default_turbo_user_data_dir() -> Option<PathBuf> {
+    let p = dirs::data_local_dir()?.join("Turbo").join("User Data");
+    p.join("Local State").is_file().then_some(p)
+}
+
 #[cfg(windows)]
 fn is_extension_in_default_turbo_profile() -> bool {
-    let Some(local) = dirs::data_local_dir() else {
+    let Some(ud) = default_turbo_user_data_dir() else {
         return false;
     };
-    let pref = local
-        .join("Turbo")
-        .join("User Data")
-        .join("Default")
-        .join("Preferences");
+    let pref = ud.join("Default").join("Preferences");
     std::fs::read_to_string(pref)
         .map(|s| s.contains("QuotaTray Turbo Sync") || s.contains("turbo-extension"))
         .unwrap_or(false)
@@ -166,10 +176,430 @@ fn find_drive_exe_substring(s: &str, suffix_lower: &str) -> Option<String> {
     None
 }
 
-/// Launches `url` in the user's installed Turbo Browser (`turbo.exe`) with the sync extension
-/// guaranteed active! If the user already installed `QuotaTray Turbo Sync` into their default Turbo
-/// profile, opens directly in their main window; otherwise launches `turbo.exe` with QuotaTray's
-/// persistent `turbo-sync-profile` + `--load-extension` so syncing works immediately with zero setup!
+/// Snapshots `Local State` + `Default\Network\Cookies` from the user's main Turbo Browser profile
+/// into `dest_mirror` without opening any visible window or disturbing the running browser.
+#[cfg(windows)]
+fn snapshot_turbo_cookies_to_mirror(source_ud: &Path, dest_mirror: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    let _ = std::fs::remove_dir_all(dest_mirror);
+    let dest_net = dest_mirror.join("Default").join("Network");
+    std::fs::create_dir_all(&dest_net)
+        .map_err(|e| format!("创建临时会话镜像目录失败: {e}"))?;
+
+    let src_ls = source_ud.join("Local State");
+    let dst_ls = dest_mirror.join("Local State");
+    std::fs::copy(&src_ls, &dst_ls).map_err(|e| format!("复制 Local State 失败: {e}"))?;
+
+    let src_ck = source_ud.join("Default").join("Network").join("Cookies");
+    let dst_ck = dest_net.join("Cookies");
+
+    // 1. Fast path (<2ms): direct copy if Turbo Browser is currently closed
+    if std::fs::copy(&src_ck, &dst_ck).is_ok() {
+        return Ok(());
+    }
+
+    // 2. Live running Turbo Browser path: read-only Win32_ShadowCopy snapshot of `Network\Cookies`
+    let src_str = src_ck.display().to_string();
+    let Some((drive_colon, rel_after_colon)) = src_str.split_once(":\\") else {
+        return Err("Cookies 路径缺少盘符".into());
+    };
+    let volume = format!("{drive_colon}:\\");
+    let dst_str = dst_ck.display().to_string();
+
+    let ps_script = format!(
+        "$ErrorActionPreference='Stop'; \
+         $sc = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{{ Volume = '{volume}'; Context = 'ClientAccessible' }}; \
+         $obj = Get-CimInstance Win32_ShadowCopy | Where-Object {{ $_.ID -eq $sc.ShadowID }}; \
+         try {{ \
+           $dev = $obj.DeviceObject; \
+           cmd /c \"copy /Y `\"$dev\\{rel_after_colon}`\" `\"{dst_str}`\" >nul\"; \
+         }} finally {{ \
+           if ($obj) {{ Remove-CimInstance -InputObject $obj -ErrorAction SilentlyContinue }} \
+         }}"
+    );
+
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()
+        .map_err(|e| format!("后台读取运行中 Turbo 凭证失败: {e}"))?;
+
+    if !out.status.success() || !dst_ck.is_file() {
+        return Err("无法读取运行中 Turbo 浏览器的 Cookies 快照".into());
+    }
+    Ok(())
+}
+
+/// Minimal RFC 6455 loopback WebSocket client for evaluating 1 JS expression on a headless CDP tab.
+async fn cdp_eval_expression(ws_url: &str, js_expr: &str) -> Option<String> {
+    let rest = ws_url.strip_prefix("ws://")?;
+    let (host_port, path) = rest.split_once('/')?;
+    let mut stream = tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(host_port))
+        .await
+        .ok()?
+        .ok()?;
+
+    let handshake = format!(
+        "GET /{path} HTTP/1.1\r\nHost: {host_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    stream.write_all(handshake.as_bytes()).await.ok()?;
+
+    let mut buf = Vec::with_capacity(8192);
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        let n = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut tmp))
+            .await
+            .ok()?
+            .ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let mut rem = buf.split_off(header_end);
+
+    let req_json = serde_json::to_string(&json!({
+        "id": 1,
+        "method": "Runtime.evaluate",
+        "params": {
+            "expression": js_expr,
+            "returnByValue": true,
+            "awaitPromise": true
+        }
+    }))
+    .ok()?;
+    let payload = req_json.as_bytes();
+    let mask = [0x37u8, 0xfa, 0x21, 0x3d];
+    let mut frame = Vec::with_capacity(payload.len() + 14);
+    frame.push(0x81); // FIN + Text
+    if payload.len() < 126 {
+        frame.push(0x80 | (payload.len() as u8));
+    } else if payload.len() <= 65535 {
+        frame.push(0x80 | 126);
+        frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    } else {
+        frame.push(0x80 | 127);
+        frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    }
+    frame.extend_from_slice(&mask);
+    for (i, b) in payload.iter().enumerate() {
+        frame.push(b ^ mask[i & 3]);
+    }
+    stream.write_all(&frame).await.ok()?;
+
+    async fn ensure_bytes(
+        stream: &mut TcpStream,
+        rem: &mut Vec<u8>,
+        need: usize,
+    ) -> Option<Vec<u8>> {
+        let mut chunk = [0u8; 16384];
+        while rem.len() < need {
+            let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk))
+                .await
+                .ok()?
+                .ok()?;
+            if n == 0 {
+                return None;
+            }
+            rem.extend_from_slice(&chunk[..n]);
+        }
+        let tail = rem.split_off(need);
+        let out = std::mem::replace(rem, tail);
+        Some(out)
+    }
+
+    loop {
+        let hdr = ensure_bytes(&mut stream, &mut rem, 2).await?;
+        let opcode = hdr[0] & 0x0f;
+        let masked = (hdr[1] & 0x80) != 0;
+        let mut len = (hdr[1] & 0x7f) as usize;
+        if len == 126 {
+            let ext = ensure_bytes(&mut stream, &mut rem, 2).await?;
+            len = u16::from_be_bytes([ext[0], ext[1]]) as usize;
+        } else if len == 127 {
+            let ext = ensure_bytes(&mut stream, &mut rem, 8).await?;
+            len = u64::from_be_bytes([
+                ext[0], ext[1], ext[2], ext[3], ext[4], ext[5], ext[6], ext[7],
+            ]) as usize;
+        }
+        if len > 2_000_000 {
+            return None;
+        }
+        let mask_key = if masked {
+            let mk = ensure_bytes(&mut stream, &mut rem, 4).await?;
+            Some([mk[0], mk[1], mk[2], mk[3]])
+        } else {
+            None
+        };
+        let mut data = ensure_bytes(&mut stream, &mut rem, len).await?;
+        if let Some(mk) = mask_key {
+            for (i, b) in data.iter_mut().enumerate() {
+                *b ^= mk[i & 3];
+            }
+        }
+        if opcode == 0x01
+            && let Ok(msg) = serde_json::from_slice::<Value>(&data)
+            && msg.get("id").and_then(Value::as_i64) == Some(1)
+        {
+            return msg
+                .pointer("/result/result/value")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+        }
+        if opcode == 0x08 {
+            return None;
+        }
+    }
+}
+
+/// Silently pulls quotas for `target_ids` directly from the user's EXISTING Turbo Browser cookies
+/// using an invisible `--headless=new` worker (`0` windows opened on the user's desktop!).
+pub async fn sync_headless_from_existing_turbo(
+    http: &reqwest::Client,
+    target_ids: &[String],
+    local_wake: &Arc<Notify>,
+) -> Result<usize, String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (http, target_ids, local_wake);
+        return Ok(0);
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        let web_targets: Vec<String> = target_ids
+            .iter()
+            .filter(|id| {
+                matches!(
+                    id.as_str(),
+                    "chatgpt-web" | "grok-web" | "muse-web" | "aliyun-coding" | "volcengine-coding"
+                )
+            })
+            .cloned()
+            .collect();
+        if web_targets.is_empty() {
+            return Ok(0);
+        }
+
+        if HEADLESS_SYNC_RUNNING.swap(true, Ordering::SeqCst) {
+            return Ok(0);
+        }
+        struct ResetGuard;
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                HEADLESS_SYNC_RUNNING.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = ResetGuard;
+
+        let turbo_exe = find_turbo_executable()
+            .ok_or_else(|| "未检测到本机安装的 Turbo 浏览器 (turbo.exe)".to_string())?;
+
+        // Build list of candidate profiles: main `%LOCALAPPDATA%\Turbo\User Data` first, plus
+        // `turbo-sync-profile` if the user ever logged into a session-cookie site (like Aliyun) there.
+        let mut source_profiles = Vec::new();
+        if let Some(main_ud) = default_turbo_user_data_dir() {
+            source_profiles.push(main_ud);
+        }
+        let sync_prof = turbo_sync_profile_dir();
+        if sync_prof.join("Local State").is_file()
+            && sync_prof.join("Default").join("Network").join("Cookies").is_file()
+        {
+            source_profiles.push(sync_prof);
+        }
+        if source_profiles.is_empty() {
+            return Err("未找到 Turbo 浏览器用户配置目录".into());
+        }
+
+        let mut total_synced = 0usize;
+        let mut remaining_targets = web_targets;
+
+        for (prof_idx, src_ud) in source_profiles.into_iter().enumerate() {
+            if remaining_targets.is_empty() {
+                break;
+            }
+            let mirror_dir = std::env::temp_dir().join(format!(
+                "qt-turbo-headless-{}-{prof_idx}",
+                std::process::id()
+            ));
+            let src_ud_clone = src_ud.clone();
+            let mirror_clone = mirror_dir.clone();
+            let snap_res = tauri::async_runtime::spawn_blocking(move || {
+                snapshot_turbo_cookies_to_mirror(&src_ud_clone, &mirror_clone)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+
+            if snap_res.is_err() {
+                let _ = std::fs::remove_dir_all(&mirror_dir);
+                continue;
+            }
+
+            // Pick a free ephemeral localhost port for headless CDP
+            let cdp_port = std::net::TcpListener::bind("127.0.0.1:0")
+                .and_then(|l| l.local_addr())
+                .map(|a| a.port())
+                .unwrap_or(19328);
+
+            let child_opt = Command::new(&turbo_exe)
+                .arg("--headless=new")
+                .arg("--disable-gpu")
+                .arg("--no-first-run")
+                .arg("--no-default-browser-check")
+                .arg(format!("--remote-debugging-port={cdp_port}"))
+                .arg("--remote-allow-origins=*")
+                .arg(format!("--user-data-dir={}", mirror_dir.display()))
+                .arg("about:blank")
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: 100% invisible!
+                .spawn()
+                .ok();
+
+            let Some(mut child) = child_opt else {
+                let _ = std::fs::remove_dir_all(&mirror_dir);
+                continue;
+            };
+
+            // Wait up to 3.5s for headless CDP port to accept connections
+            let mut ready = false;
+            for _ in 0..14 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                if http
+                    .get(format!("http://127.0.0.1:{cdp_port}/json/version"))
+                    .timeout(Duration::from_millis(600))
+                    .send()
+                    .await
+                    .is_ok_and(|r| r.status().is_success())
+                {
+                    ready = true;
+                    break;
+                }
+            }
+
+            if ready {
+                let mut opened: Vec<(String, String)> = Vec::new();
+                for pid in &remaining_targets {
+                    if let Some((_, url)) = web_agents::headless_probe_url_for(pid)
+                        && let Ok(resp) = http
+                            .put(format!("http://127.0.0.1:{cdp_port}/json/new?{url}"))
+                            .timeout(Duration::from_secs(4))
+                            .send()
+                            .await
+                        && let Ok(tab_json) = resp.json::<Value>().await
+                        && let Some(tab_id) = tab_json["id"].as_str()
+                    {
+                        opened.push((pid.clone(), tab_id.to_string()));
+                    }
+                }
+
+                // Give SPA consoles (Volcengine Arco / Bailian / ChatGPT / Grok) 6.5s to render quota meters
+                if !opened.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(6500)).await;
+                }
+
+                if let Ok(list_resp) = http
+                    .get(format!("http://127.0.0.1:{cdp_port}/json"))
+                    .timeout(Duration::from_secs(3))
+                    .send()
+                    .await
+                    && let Ok(tabs) = list_resp.json::<Vec<Value>>().await
+                {
+                    let mut synced_here = Vec::new();
+                    for (pid, tab_id) in opened {
+                        let Some(ws_url) = tabs
+                            .iter()
+                            .find(|t| t["id"].as_str() == Some(tab_id.as_str()))
+                            .and_then(|t| t["webSocketDebuggerUrl"].as_str())
+                        else {
+                            continue;
+                        };
+                        let expr = cdp_probe_expression_for(&pid);
+                        if let Some(raw_json_str) = cdp_eval_expression(ws_url, expr).await
+                            && let Ok(val) = serde_json::from_str::<Value>(&raw_json_str)
+                            && let Some(entry) =
+                                web_agents::parse_incoming_web_payload(&pid, &val, now_ms())
+                            && web_agents::save_stored_entry(&pid, entry).is_ok()
+                        {
+                            total_synced += 1;
+                            synced_here.push(pid);
+                        }
+                    }
+                    remaining_targets.retain(|id| !synced_here.contains(id));
+                }
+            }
+
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&mirror_dir);
+        }
+
+        if total_synced > 0 {
+            local_wake.notify_one();
+        }
+        Ok(total_synced)
+    }
+}
+
+fn cdp_probe_expression_for(provider_id: &str) -> &'static str {
+    match provider_id {
+        "chatgpt-web" => r#"(async () => {
+          try {
+            const r = await fetch('/api/auth/session', { credentials: 'include' });
+            if (r.ok) {
+              const s = await r.json();
+              if (s && s.accessToken) {
+                const u = await fetch('/backend-api/wham/usage', {
+                  credentials: 'include',
+                  headers: { Authorization: 'Bearer ' + s.accessToken }
+                });
+                if (u.ok) return JSON.stringify(await u.json());
+              }
+            }
+          } catch (_) {}
+          return '';
+        })()"#,
+        "grok-web" => r#"(async () => {
+          try {
+            const out = {};
+            for (const [k, kind] of [['default', 'DEFAULT'], ['reasoning', 'REASONING']]) {
+              const r = await fetch('/rest/rate-limits', {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ requestKind: kind, modelName: 'grok-3' })
+              }).catch(() => null);
+              if (r && r.ok) {
+                const d = await r.json().catch(() => null);
+                if (d && typeof d.totalQueries === 'number') out[k] = d;
+              }
+            }
+            if (out.default || out.reasoning) return JSON.stringify(out);
+          } catch (_) {}
+          return '';
+        })()"#,
+        "muse-web" => r#"(async () => {
+          for (const ep of ['/api/usage', '/api/v1/billing/usage', '/api/account/quota']) {
+            try {
+              const r = await fetch(ep, { credentials: 'include' });
+              if (r.ok) return JSON.stringify(await r.json());
+            } catch (_) {}
+          }
+          return JSON.stringify({ domText: document.body ? document.body.innerText.slice(0, 3500) : '' });
+        })()"#,
+        "volcengine-coding" | "aliyun-coding" => {
+            r#"JSON.stringify({ url: location.href, domText: document.body ? document.body.innerText.slice(0, 4500) : '' })"#
+        }
+        _ => "''",
+    }
+}
+
+/// Only used when the user explicitly clicks "打开网页登录 ↗" for an unauthenticated site.
+/// Configures `restore_on_startup: 1` so even session-only cookies (like Alibaba Cloud) persist to disk!
 pub fn open_url_in_turbo(url: &str) -> Result<String, String> {
     let ext_dir = ensure_turbo_extension()?;
 
@@ -182,7 +612,13 @@ pub fn open_url_in_turbo(url: &str) -> Result<String, String> {
 
         if !use_main {
             let profile_dir = turbo_sync_profile_dir();
-            let _ = std::fs::create_dir_all(&profile_dir);
+            let def_dir = profile_dir.join("Default");
+            let _ = std::fs::create_dir_all(&def_dir);
+            let pref_path = def_dir.join("Preferences");
+            if !pref_path.exists() {
+                // `restore_on_startup: 1` instructs Chromium to persist session cookies to disk!
+                let _ = std::fs::write(&pref_path, r#"{"session":{"restore_on_startup":1}}"#);
+            }
             cmd.arg(format!("--user-data-dir={}", profile_dir.display()))
                 .arg(format!("--load-extension={}", ext_dir.display()))
                 .arg("--no-first-run")
@@ -222,8 +658,6 @@ pub fn open_url_in_turbo(url: &str) -> Result<String, String> {
     }
 }
 
-/// Optional helper: opens `~/.quotatray/turbo-extension` & `chrome://extensions` in the user's main
-/// Turbo Browser if they also want their main daily Turbo window to sync in the background.
 pub fn open_turbo_extension_setup() -> Result<String, String> {
     let dir = ensure_turbo_extension()?;
     #[cfg(windows)]
@@ -248,7 +682,7 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
     let manifest = r#"{
   "manifest_version": 3,
   "name": "QuotaTray Turbo Sync",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "将 Turbo 浏览器中已登录的 ChatGPT / Grok / Meta Muse / 阿里云百炼 / 火山方舟 Coding Plan 额度实时同步至本地 QuotaTray（100% 本地回环 127.0.0.1，零外传）。",
   "host_permissions": [
     "http://127.0.0.1:19321/*",
@@ -263,21 +697,6 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
     "service_worker": "background.js"
   },
   "content_scripts": [
-    {
-      "matches": [
-        "https://chatgpt.com/*",
-        "https://grok.com/*",
-        "https://muse.ai/*",
-        "https://app.muse.ai/*",
-        "https://bailian.console.aliyun.com/*",
-        "https://modelstudio.console.aliyun.com/*",
-        "https://console.volcengine.com/*"
-      ],
-      "js": ["page_hook.js"],
-      "run_at": "document_start",
-      "world": "MAIN",
-      "all_frames": true
-    },
     {
       "matches": [
         "https://chatgpt.com/*",
@@ -312,62 +731,13 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
 });
 "#;
 
-    // MAIN-world read-only observer: captures authentic console XHR / fetch JSON responses as the page loads
-    let page_hook_js = r#"(() => {
-  if (window.__qt_main_hooked) return;
-  window.__qt_main_hooked = true;
-
-  function emitJson(url, data) {
-    if (!data || typeof data !== "object") return;
-    try {
-      window.postMessage({ __qt_main_json: true, url: String(url || ""), data }, "*");
-    } catch (_) {}
-  }
-
-  const origFetch = window.fetch;
-  if (typeof origFetch === "function") {
-    window.fetch = async function(...args) {
-      const resp = await origFetch.apply(this, args);
-      try {
-        const u = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
-        const ct = resp.headers && resp.headers.get && (resp.headers.get("content-type") || "");
-        if (ct.includes("json") || /usage|quota|seat|subscribe|coding|plan|limit|wham/i.test(u)) {
-          resp.clone().json().then((d) => emitJson(u, d)).catch(() => {});
-        }
-      } catch (_) {}
-      return resp;
-    };
-  }
-
-  const origOpen = XMLHttpRequest.prototype.open;
-  const origSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-    this.__qt_url = url;
-    return origOpen.call(this, method, url, ...rest);
-  };
-  XMLHttpRequest.prototype.send = function(...args) {
-    this.addEventListener("load", function() {
-      try {
-        const txt = typeof this.responseText === "string" ? this.responseText : "";
-        if (txt && (txt[0] === "{" || txt[0] === "[") && txt.length < 600000) {
-          if (/usage|quota|seat|subscribe|coding|plan|limit|afp|remain/i.test(String(this.__qt_url || "") + txt.slice(0, 4000))) {
-            emitJson(this.__qt_url, JSON.parse(txt));
-          }
-        }
-      } catch (_) {}
-    });
-    return origSend.apply(this, args);
-  };
-})();
-"#;
-
     let content_js = r#"(() => {
   if (window.__qt_turbo_active) return;
   window.__qt_turbo_active = true;
   const isTop = window === window.top;
   let syncedOnce = false;
 
-  function setStatusBadge(text, ok) {
+  function showSyncedToast(label) {
     if (!isTop || !document.body) return;
     let el = document.getElementById("__qt_turbo_badge");
     if (!el) {
@@ -375,150 +745,29 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
       el.id = "__qt_turbo_badge";
       document.body.appendChild(el);
     }
-    el.textContent = text;
-    el.style.cssText =
-      "position:fixed;bottom:16px;right:16px;z-index:2147483647;color:#fff;padding:7px 13px;border-radius:999px;font:600 12px system-ui;box-shadow:0 6px 20px rgba(0,0,0,0.28);pointer-events:none;transition:all .25s ease;background:" +
-      (ok ? "rgba(16,185,129,0.95)" : "rgba(30,41,59,0.92);border:1px solid rgba(255,255,255,0.16)");
+    el.textContent = "✓ QuotaTray 已同步 " + label + " 最新额度";
+    el.style.cssText = "position:fixed;bottom:16px;right:16px;z-index:2147483647;background:rgba(16,185,129,0.95);color:#fff;padding:7px 13px;border-radius:999px;font:600 12px system-ui;box-shadow:0 6px 20px rgba(0,0,0,0.28);pointer-events:none;";
   }
 
   function push(providerId, label, payload) {
     chrome.runtime.sendMessage({ type: "QT_SYNC", providerId, payload }, (res) => {
       if (res && res.ok) {
         syncedOnce = true;
-        setStatusBadge("✓ QuotaTray 已同步 " + label + " 最新额度", true);
+        showSyncedToast(label);
       }
     });
   }
 
-  // Deep scan JSON objects captured from Alibaba Cloud Bailian or Volcengine Ark console XHR/fetch
-  function deepExtractCodingPlan(obj, depth = 0) {
-    if (!obj || typeof obj !== "object" || depth > 7) return null;
-    // Direct Volcengine SeatUsage shape
-    if (typeof obj.ShortTermUsage === "number" || typeof obj.WeeklyUsage === "number" || typeof obj.MonthlyUsage === "number") {
-      return { Result: { Data: [obj] } };
-    }
-    // Direct Bailian / Generic bucket shape
-    const has5h = obj.fiveHour || obj.five_hour || obj.rolling5h || obj.shortTerm || obj.short_term;
-    const hasWk = obj.weekly || obj.week || obj.weeklyUsage;
-    const hasMo = obj.monthly || obj.month || obj.monthlyUsage;
-    if (has5h || hasWk || hasMo) {
-      return obj;
-    }
-    // Array of cycle quota items (common in Bailian OneConsole & Volcengine AFP/Subscribe responses)
-    if (Array.isArray(obj)) {
-      const wins = [];
-      for (const it of obj) {
-        if (!it || typeof it !== "object") continue;
-        const tag = String(it.period || it.cycle || it.window || it.type || it.name || it.label || it.timeUnit || "").toLowerCase();
-        let slot = null;
-        if (/5h|5_hour|five|300|18000|short|session|5\s*小时/.test(tag)) slot = { id: "5h", label: "5 小时窗口", secs: 18000 };
-        else if (/week|7d|604800|周/.test(tag)) slot = { id: "weekly", label: "每周限额", secs: 604800 };
-        else if (/month|30d|2592000|月/.test(tag)) slot = { id: "monthly", label: "每月限额", secs: 2592000 };
-        if (!slot) continue;
-
-        const pct = it.usedPercent ?? it.percentage ?? it.usageRate ?? it.usedRatio ?? it.rate;
-        const used = it.used ?? it.usedCount ?? it.consumed ?? it.usage ?? it.currentValue;
-        const limit = it.limit ?? it.total ?? it.quota ?? it.max ?? it.totalCount ?? it.capacity;
-        const rem = it.remaining ?? it.remain ?? it.left ?? it.remainsCount;
-        const reset = it.resetTime ?? it.resetsAt ?? it.nextResetTime ?? it.endTime ?? it.expireTime;
-
-        if (typeof pct === "number" && Number.isFinite(pct)) {
-          const normPct = pct <= 1 && pct > 0 && (limit == null || used != null && used < limit) ? pct * 100 : pct;
-          wins.push({ id: slot.id, label: slot.label, usedPercent: normPct, windowSeconds: slot.secs, resetsAt: reset });
-        } else if (limit != null && Number(limit) > 0 && (used != null || rem != null)) {
-          const limN = Number(limit);
-          const usedN = used != null ? Number(used) : Math.max(0, limN - Number(rem));
-          wins.push({
-            id: slot.id,
-            label: slot.label,
-            usedPercent: Math.min(100, Math.max(0, (usedN / limN) * 100)),
-            windowSeconds: slot.secs,
-            resetsAt: reset,
-            detail: "已用 " + Math.round(usedN) + " / " + Math.round(limN)
-          });
-        }
-      }
-      if (wins.length > 0) return { windows: wins };
-    }
-    for (const k of Object.keys(obj)) {
-      const found = deepExtractCodingPlan(obj[k], depth + 1);
-      if (found) return found;
-    }
-    return null;
-  }
-
-  window.addEventListener("message", (ev) => {
-    const d = ev.data;
-    if (!d || !d.__qt_main_json || !d.data) return;
-    const host = location.hostname;
-    if (host.includes("chatgpt.com") && (d.data.rate_limit || d.data.credits)) {
-      push("chatgpt-web", "ChatGPT & Dots", d.data);
-    } else if (host.includes("volcengine.com")) {
-      const extracted = deepExtractCodingPlan(d.data);
-      if (extracted) push("volcengine-coding", "火山方舟 Coding Plan", extracted);
-    } else if (host.includes("aliyun.com")) {
-      const extracted = deepExtractCodingPlan(d.data);
-      if (extracted) push("aliyun-coding", "阿里云 Coding Plan", extracted);
-    }
-  });
-
-  // Multi-line & used/limit-aware DOM scanner for React / Ant Design / Arco Design console cards
-  function scanMultiLineDom(defaultPlan, specs) {
-    const text = document.body ? document.body.innerText : "";
-    if (!text || text.length < 20) return null;
-    const windows = [];
-
-    for (const sp of specs) {
-      const mHead = sp.headRe.exec(text);
-      if (!mHead) continue;
-      const snippet = text.slice(mHead.index, mHead.index + 160);
-
-      // 1. Check `used / total` counts (e.g. "180 / 600" or "1,200 / 18,000")
-      const mFrac = snippet.match(/([\d,]+(?:\.\d+)?)\s*\/\s*([\d,]+(?:\.\d+)?)/);
-      if (mFrac) {
-        const a = parseFloat(mFrac[1].replace(/,/g, ""));
-        const b = parseFloat(mFrac[2].replace(/,/g, ""));
-        // Avoid matching dates like 2026/12
-        if (b > 0 && a <= b * 1.05 && !(a >= 2024 && a <= 2035 && b <= 12)) {
-          const isRem = /剩余|可用|remaining|left/i.test(snippet.slice(0, mFrac.index));
-          const usedN = isRem ? Math.max(0, b - a) : a;
-          windows.push({
-            id: sp.id,
-            label: sp.label,
-            usedPercent: Math.min(100, Math.max(0, (usedN / b) * 100)),
-            windowSeconds: sp.secs,
-            detail: "剩余 " + Math.max(0, Math.round(b - usedN)) + " / " + Math.round(b)
-          });
-          continue;
-        }
-      }
-
-      // 2. Check multi-line percentage (e.g. "近 5 小时\n已用 24.5%" or "82% left")
-      const mPct = snippet.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
-      if (mPct) {
-        const v = parseFloat(mPct[1]);
-        if (v >= 0 && v <= 100) {
-          const ctxStr = snippet.slice(Math.max(0, mPct.index - 18), mPct.index + mPct[0].length + 18);
-          const isRem = sp.defaultRemaining
-            ? !/used|已用|已使用|消耗/i.test(ctxStr)
-            : /left|remaining|剩余|可用/i.test(ctxStr);
-          const used = isRem ? Math.max(0, 100 - v) : v;
-          windows.push({ id: sp.id, label: sp.label, usedPercent: used, windowSeconds: sp.secs });
-        }
-      }
-    }
-    return windows.length > 0 ? { plan: defaultPlan, windows } : null;
-  }
-
   async function syncHost() {
     const host = location.hostname;
-    if (!syncedOnce && isTop) {
-      if (host.includes("aliyun.com") || host.includes("volcengine.com") || host.includes("chatgpt.com") || host.includes("grok.com") || host.includes("muse.ai")) {
-        setStatusBadge("QuotaTray 正在等待读取页面额度（登录后进入用量页自动同步）…", false);
-      }
-    }
     try {
-      if (host.includes("chatgpt.com")) {
+      if (host.includes("volcengine.com")) {
+        const domText = document.body ? document.body.innerText.slice(0, 4500) : "";
+        if (domText.length > 40) push("volcengine-coding", "火山方舟 Coding Plan", { url: location.href, domText });
+      } else if (host.includes("aliyun.com")) {
+        const domText = document.body ? document.body.innerText.slice(0, 4500) : "";
+        if (domText.length > 40) push("aliyun-coding", "阿里云百炼 Coding Plan", { url: location.href, domText });
+      } else if (host.includes("chatgpt.com")) {
         const sResp = await fetch("/api/auth/session", { credentials: "include" }).catch(() => null);
         if (sResp && sResp.ok) {
           const sess = await sResp.json().catch(() => null);
@@ -527,17 +776,9 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
               credentials: "include",
               headers: { Authorization: "Bearer " + sess.accessToken }
             }).catch(() => null);
-            if (uResp && uResp.ok) {
-              push("chatgpt-web", "ChatGPT & Dots", await uResp.json());
-              return;
-            }
+            if (uResp && uResp.ok) push("chatgpt-web", "ChatGPT & Dots", await uResp.json());
           }
         }
-        const dom = scanMultiLineDom("ChatGPT", [
-          { id: "5h", label: "5 小时窗口", secs: 18000, defaultRemaining: true, headRe: /5[\s-]*(?:hour|小时|h\b)/i },
-          { id: "weekly", label: "每周额度 (ChatGPT & Dots)", secs: 604800, defaultRemaining: true, headRe: /weekly|每周|周限/i }
-        ]);
-        if (dom) push("chatgpt-web", "ChatGPT & Dots", dom);
       } else if (host.includes("grok.com")) {
         const out = {};
         for (const [k, kind] of [["default", "DEFAULT"], ["reasoning", "REASONING"]]) {
@@ -552,68 +793,26 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
             if (d && typeof d.totalQueries === "number") out[k] = d;
           }
         }
-        if (out.default || out.reasoning) {
-          push("grok-web", "Grok / Grok Bot", out);
-          return;
-        }
-        const dom = scanMultiLineDom("Grok", [
-          { id: "weekly", label: "每周共享池 (Grok & Bot)", secs: 604800, defaultRemaining: false, headRe: /weekly|每周|usage/i }
-        ]);
-        if (dom) push("grok-web", "Grok / Grok Bot", dom);
+        if (out.default || out.reasoning) push("grok-web", "Grok / Grok Bot", out);
       } else if (host.includes("muse.ai")) {
         for (const ep of ["/api/usage", "/api/v1/billing/usage", "/api/account/quota"]) {
           const r = await fetch(ep, { credentials: "include" }).catch(() => null);
           if (r && r.ok) {
-            const j = await r.json().catch(() => null);
-            if (j && typeof j === "object") {
-              push("muse-web", "Meta Muse", j);
-              return;
-            }
+            push("muse-web", "Meta Muse", await r.json());
+            return;
           }
         }
-      } else if (host.includes("aliyun.com")) {
-        const dom = scanMultiLineDom("百炼 Coding Plan", [
-          { id: "5h", label: "5 小时窗口", secs: 18000, defaultRemaining: false, headRe: /近?\s*5\s*小时|每\s*5\s*小时|5\s*h\b/i },
-          { id: "weekly", label: "每周限额", secs: 604800, defaultRemaining: false, headRe: /每周|本周|周用量|周额度|周限额/i },
-          { id: "monthly", label: "每月限额", secs: 2592000, defaultRemaining: false, headRe: /每月|本月|月用量|月额度|月限额/i }
-        ]);
-        if (dom) push("aliyun-coding", "阿里云 Coding Plan", dom);
-      } else if (host.includes("volcengine.com")) {
-        const dom = scanMultiLineDom("方舟 Coding Plan", [
-          { id: "5h", label: "5 小时窗口", secs: 18000, defaultRemaining: false, headRe: /近?\s*5\s*小时|5\s*小时|5\s*h\b|短期用量|当前会话/i },
-          { id: "weekly", label: "每周限额", secs: 604800, defaultRemaining: false, headRe: /每周|本周|周用量|周度|周额度|周限额/i },
-          { id: "monthly", label: "每月限额", secs: 2592000, defaultRemaining: false, headRe: /每月|本月|月用量|月度|月额度|月限额/i }
-        ]);
-        if (dom) push("volcengine-coding", "火山方舟 Coding Plan", dom);
       }
     } catch (_) {}
   }
 
-  for (const ms of [1200, 3200, 6500, 11000]) {
-    setTimeout(syncHost, ms);
-  }
-  let mutTimer = null;
-  if (typeof MutationObserver !== "undefined") {
-    const obs = new MutationObserver(() => {
-      if (mutTimer) return;
-      mutTimer = setTimeout(() => {
-        mutTimer = null;
-        if (!syncedOnce) syncHost();
-      }, 1500);
-    });
-    if (document.documentElement) {
-      obs.observe(document.documentElement, { childList: true, subtree: true });
-    }
-  }
-  setInterval(() => {
-    if (document.visibilityState === "visible") syncHost();
-  }, 18000);
+  for (const ms of [1500, 3500, 7000, 12000]) setTimeout(syncHost, ms);
+  setInterval(() => { if (document.visibilityState === "visible" && !syncedOnce) syncHost(); }, 15000);
 })();
 "#;
 
     atomic_write(&dir.join("manifest.json"), manifest)?;
     atomic_write(&dir.join("background.js"), background_js)?;
-    atomic_write(&dir.join("page_hook.js"), page_hook_js)?;
     atomic_write(&dir.join("content.js"), content_js)?;
     Ok(dir)
 }
@@ -661,8 +860,6 @@ pub async fn read_full_http_request(stream: &mut TcpStream) -> Option<(String, S
     Some((head, body))
 }
 
-/// Runs a lightweight async loopback HTTP receiver on `127.0.0.1:19321` to accept real-time quota
-/// payloads pushed from Turbo Browser (`QuotaTray Turbo Sync` extension).
 pub fn start_loopback_bridge(local_wake: Arc<Notify>) {
     let _ = ensure_turbo_extension();
     tauri::async_runtime::spawn(async move {
@@ -749,7 +946,6 @@ mod tests {
                     "POST /api/web-quota HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n",
                     body.len()
                 );
-                // Send headers and body in two separate TCP writes!
                 s.write_all(head.as_bytes()).await.unwrap();
                 tokio::time::sleep(Duration::from_millis(15)).await;
                 s.write_all(body.as_bytes()).await.unwrap();

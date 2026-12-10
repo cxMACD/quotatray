@@ -66,7 +66,8 @@ export function AppPicker({
       onToggleApp(providerId);
     }
     if (!demo) {
-      invoke("open_web_login", { providerId }).catch(() => {});
+      // Silently read from existing Turbo Browser credentials first — ZERO new browser windows opened!
+      invoke("sync_turbo_silent", { providerId }).catch(() => {});
     }
   };
 
@@ -105,9 +106,9 @@ export function AppPicker({
                       type="button"
                       className="web-auth-mini"
                       onClick={(e) => openWebAuth(e, app.id)}
-                      title={isEn ? "Open in Turbo Browser to sync quota" : "拉起本机 Turbo 浏览器登录并同步额度"}
+                      title={isEn ? "Silently pull quota from existing Turbo Browser login" : "直接从 Turbo 现有登录态后台静默拉取额度（不开新网页）"}
                     >
-                      {isEn ? "Turbo ↗" : "用 Turbo 同步 ↗"}
+                      {isEn ? "Pull Sync" : "静默拉取"}
                     </button>
                   )}
                 </div>

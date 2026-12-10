@@ -54,18 +54,25 @@ pub fn save_stored_entry(provider_id: &str, entry: StoredWebQuota) -> Result<(),
 
 pub fn login_url_for(provider_id: &str) -> Option<(&'static str, &'static str)> {
     match provider_id {
-        "chatgpt-web" => Some(("ChatGPT & Dots 登录同步", "https://chatgpt.com/#settings/usage")),
-        "grok-web" => Some(("Grok / Grok Bot 登录同步", "https://grok.com/")),
-        "muse-web" => Some(("Meta Muse 登录同步", "https://muse.ai/")),
+        "chatgpt-web" => Some(("ChatGPT & Dots 用量页", "https://chatgpt.com/settings/usage?tab=overview")),
+        "grok-web" => Some(("Grok / Grok Bot", "https://grok.com/")),
+        "muse-web" => Some(("Meta Muse", "https://muse.ai/")),
         "aliyun-coding" => Some((
-            "阿里云百炼 Coding Plan 控制台",
-            "https://bailian.console.aliyun.com/?tab=coding-plan",
+            "阿里云百炼 Token/Coding Plan 订阅页",
+            "https://bailian.console.aliyun.com/cn-beijing/subscription/token-plan",
         )),
         "volcengine-coding" => Some((
-            "火山方舟 Coding Plan 控制台",
-            "https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement?LLM=%7B%7D&advancedActiveKey=subscribe",
+            "火山方舟 Coding Plan 订阅页",
+            "https://console.volcengine.com/ark/region:cn-beijing/subscription/coding-plan",
         )),
         _ => None,
+    }
+}
+
+pub fn headless_probe_url_for(provider_id: &str) -> Option<(&'static str, &'static str)> {
+    match provider_id {
+        "chatgpt-web" => Some(("ChatGPT", "https://chatgpt.com/")),
+        other => login_url_for(other),
     }
 }
 
@@ -78,7 +85,7 @@ pub async fn fetch_chatgpt_web(ctx: &Ctx) -> Result<Fetched, FetchError> {
         return Ok(f);
     }
     Err(FetchError::NotConfigured(
-        "点击「用 Turbo 同步」在 Turbo 浏览器打开 chatgpt.com 同步周/5h 额度".into(),
+        "点击「静默读取现有登录」直接后台读取 Turbo 浏览器已登录的 ChatGPT 额度（无需开新网页）".into(),
     ))
 }
 
@@ -87,7 +94,7 @@ pub async fn fetch_grok_web() -> Result<Fetched, FetchError> {
         return Ok(f);
     }
     Err(FetchError::NotConfigured(
-        "点击「用 Turbo 同步」在 Turbo 浏览器打开 grok.com 同步周池与窗口额度".into(),
+        "点击「静默读取现有登录」直接后台读取 Turbo 浏览器已登录的 Grok 额度（无需开新网页）".into(),
     ))
 }
 
@@ -109,7 +116,7 @@ pub async fn fetch_muse_web() -> Result<Fetched, FetchError> {
         }
     }
     Err(FetchError::NotConfigured(
-        "点击「用 Turbo 同步」在 Turbo 浏览器打开 muse.ai 同步每周 Token 额度".into(),
+        "点击「静默读取现有登录」直接后台读取 Turbo 浏览器已登录的 Meta Muse 额度".into(),
     ))
 }
 
@@ -158,11 +165,16 @@ pub fn parse_incoming_web_payload(
         "grok-web" => parse_grok_payload(body, now),
         "muse-web" => parse_muse_payload(body, now),
         "aliyun-coding" => {
+            if let Some(dom) = body.get("domText").and_then(Value::as_str)
+                && let Some(parsed) = parse_console_dom_text("aliyun-coding", dom, now)
+            {
+                return Some(parsed);
+            }
             let api_parsed = coding_plans::parse_aliyun_coding(body, now);
             if !api_parsed.windows.is_empty() {
                 return Some(StoredWebQuota {
                     plan: api_parsed.plan,
-                    source: "阿里云百炼 (Turbo 浏览器同步)".into(),
+                    source: "阿里云百炼 (Turbo 现有凭证同步)".into(),
                     saved_at_ms: now,
                     windows: api_parsed.windows,
                 });
@@ -170,16 +182,21 @@ pub fn parse_incoming_web_payload(
             parse_generic_web_windows(
                 body,
                 "百炼 Coding Plan",
-                "阿里云百炼 (Turbo 浏览器同步)",
+                "阿里云百炼 (Turbo 现有凭证同步)",
                 now,
             )
         }
         "volcengine-coding" => {
+            if let Some(dom) = body.get("domText").and_then(Value::as_str)
+                && let Some(parsed) = parse_console_dom_text("volcengine-coding", dom, now)
+            {
+                return Some(parsed);
+            }
             let volc_parsed = coding_plans::parse_volcengine_seat_usages(body, None);
             if !volc_parsed.windows.is_empty() {
                 return Some(StoredWebQuota {
                     plan: volc_parsed.plan,
-                    source: "火山方舟 (Turbo 浏览器同步)".into(),
+                    source: "火山方舟 (Turbo 现有凭证同步)".into(),
                     saved_at_ms: now,
                     windows: volc_parsed.windows,
                 });
@@ -188,7 +205,7 @@ pub fn parse_incoming_web_payload(
             if !generic_api.windows.is_empty() {
                 return Some(StoredWebQuota {
                     plan: Some("方舟 Coding Plan".into()),
-                    source: "火山方舟 (Turbo 浏览器同步)".into(),
+                    source: "火山方舟 (Turbo 现有凭证同步)".into(),
                     saved_at_ms: now,
                     windows: generic_api.windows,
                 });
@@ -196,12 +213,187 @@ pub fn parse_incoming_web_payload(
             parse_generic_web_windows(
                 body,
                 "方舟 Coding Plan",
-                "火山方舟 (Turbo 浏览器同步)",
+                "火山方舟 (Turbo 现有凭证同步)",
                 now,
             )
         }
         _ => None,
     }
+}
+
+/// Parses real multi-line rendered DOM text from Volcengine Ark Coding Plan (`近5小时用量\n即将重置\n0\n%`,
+/// `近一周用量\n3天1小时后重置\n1.26\n%`) and Alibaba Cloud Bailian Token Plan / Coding Plan.
+pub fn parse_console_dom_text(provider_id: &str, text: &str, now: i64) -> Option<StoredWebQuota> {
+    if text.contains("您当前处于未登录状态")
+        || text.contains("您还未订阅 Token Plan")
+        || text.contains("您还未订阅 Coding Plan")
+    {
+        return None;
+    }
+
+    let plan = if text.contains("Coding Plan Pro") {
+        Some("Coding Plan Pro".into())
+    } else if text.contains("Coding Plan Lite") {
+        Some("Coding Plan Lite".into())
+    } else if text.contains("Token Plan") && provider_id == "aliyun-coding" {
+        Some("百炼 Token Plan".into())
+    } else if provider_id == "volcengine-coding" {
+        Some("方舟 Coding Plan".into())
+    } else {
+        Some("百炼 Coding Plan".into())
+    };
+
+    let specs: &[(&str, &str, i64, &[&str])] = &[
+        (
+            "5h",
+            "5 小时窗口",
+            5 * 3600,
+            &["近5小时用量", "近 5 小时用量", "近5小时", "近 5 小时", "每5小时", "每 5 小时", "5小时窗口"],
+        ),
+        (
+            "weekly",
+            "每周限额",
+            7 * 86400,
+            &["近一周用量", "近 1 周用量", "每周限额", "每周用量", "本周用量", "周用量", "周额度"],
+        ),
+        (
+            "monthly",
+            "每月限额",
+            30 * 86400,
+            &["近一月用量", "近 1 月用量", "每月限额", "每月用量", "本月用量", "月用量", "月额度"],
+        ),
+    ];
+
+    let mut windows = Vec::new();
+    for (id, label, secs, keywords) in specs {
+        let Some((pos, kw)) = keywords
+            .iter()
+            .filter_map(|k| text.find(k).map(|p| (p, *k)))
+            .min_by_key(|(p, _)| *p)
+        else {
+            continue;
+        };
+
+        let raw_after: String = text[pos + kw.len()..].chars().take(160).collect();
+        let boundary = [
+            "近5小时", "近 5 小时", "每5小时", "近一周", "近 1 周", "每周", "本周",
+            "近一月", "近 1 月", "每月", "本月", "开始使用", "使用指南",
+        ]
+        .iter()
+        .filter_map(|b| raw_after.find(b).filter(|&i| i > 0))
+        .min()
+        .unwrap_or(raw_after.len());
+        let after = &raw_after[..boundary];
+        let (reset_ms, metric_slice) = extract_zh_reset_and_tail(after, now);
+
+        if let Some((used, limit)) = extract_first_fraction(metric_slice) {
+            let rem = (limit - used).max(0.0);
+            windows.push(
+                QuotaWindow::percent_expiring(id, label, (used / limit) * 100.0, reset_ms, now)
+                    .window(Some(*secs))
+                    .with_detail(Some(format!("剩余 {rem:.0} / {limit:.0}"))),
+            );
+        } else if let Some(pct) = extract_first_percentage(metric_slice) {
+            windows.push(
+                QuotaWindow::percent_expiring(id, label, pct, reset_ms, now).window(Some(*secs)),
+            );
+        }
+    }
+
+    if windows.is_empty() {
+        return None;
+    }
+
+    let source = if provider_id == "volcengine-coding" {
+        "火山方舟 (Turbo 现有登录静默同步)"
+    } else {
+        "阿里云百炼 (Turbo 现有登录静默同步)"
+    };
+    Some(StoredWebQuota {
+        plan,
+        source: source.into(),
+        saved_at_ms: now,
+        windows,
+    })
+}
+
+fn extract_zh_reset_and_tail(s: &str, now: i64) -> (Option<i64>, &str) {
+    if let Some(idx) = s.find("后重置") {
+        let before = &s[..idx];
+        let tail = &s[idx + "后重置".len()..];
+        let days = number_before_unit(before, "天").unwrap_or(0);
+        let hours = number_before_unit(before, "小时").unwrap_or(0);
+        let mins = number_before_unit(before, "分钟")
+            .or_else(|| number_before_unit(before, "分"))
+            .unwrap_or(0);
+        let total_secs = days * 86400 + hours * 3600 + mins * 60;
+        let reset = (total_secs > 0).then_some(now + total_secs * 1000);
+        return (reset, tail);
+    }
+    if let Some(idx) = s.find("即将重置") {
+        let tail = &s[idx + "即将重置".len()..];
+        return (Some(now + 120_000), tail);
+    }
+    (None, s)
+}
+
+fn number_before_unit(s: &str, unit: &str) -> Option<i64> {
+    let idx = s.find(unit)?;
+    let prefix = s[..idx].trim_end();
+    let digits: String = prefix
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    digits.parse::<i64>().ok()
+}
+
+fn extract_first_percentage(s: &str) -> Option<f64> {
+    let pct_idx = s.find('%')?;
+    let before = s[..pct_idx].trim_end();
+    let num_str: String = before
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let val = num_str.parse::<f64>().ok()?;
+    (0.0..=100.0).contains(&val).then_some(val)
+}
+
+fn extract_first_fraction(s: &str) -> Option<(f64, f64)> {
+    let slash = s.find('/')?;
+    let pct_pos = s.find('%').unwrap_or(usize::MAX);
+    if slash > pct_pos {
+        return None;
+    }
+    let left = s[..slash].trim_end();
+    let right = s[slash + 1..].trim_start();
+    let a_str: String = left
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit() || *c == ',' || *c == '.')
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .filter(|c| *c != ',')
+        .collect();
+    let b_str: String = right
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == ',' || *c == '.')
+        .filter(|c| *c != ',')
+        .collect();
+    let a = a_str.parse::<f64>().ok()?;
+    let b = b_str.parse::<f64>().ok()?;
+    if b <= 0.0 || a > b * 1.05 || (2024.0..=2035.0).contains(&a) && b <= 12.0 {
+        return None;
+    }
+    Some((a, b))
 }
 
 fn parse_chatgpt_payload(body: &Value, now: i64) -> Option<StoredWebQuota> {
@@ -522,5 +714,23 @@ mod tests {
         assert_eq!(ali.windows.len(), 2);
         assert_eq!(ali.windows[0].used_percent, Some(30.0));
         assert_eq!(ali.windows[1].used_percent, Some(25.0));
+
+        // Exact verbatim rendered DOM text from live Volcengine Ark Coding Plan Pro page!
+        let live_dom = "Coding Plan Pro 套餐\n开始时间\n2026-12-08 23:43\n套餐用量限额\n近5小时用量\n即将重置\n0\n%\n0%\n50%\n100%\n近一周用量\n3天1小时后重置\n1.26\n%\n0%\n50%\n100%\n近一月用量\n29天1小时后重置\n0.63\n%\n0%\n50%\n100%";
+        let dom_parsed = parse_incoming_web_payload(
+            "volcengine-coding",
+            &json!({ "domText": live_dom }),
+            now,
+        )
+        .unwrap();
+        assert_eq!(dom_parsed.plan.as_deref(), Some("Coding Plan Pro"));
+        assert_eq!(dom_parsed.windows.len(), 3);
+        assert_eq!(dom_parsed.windows[0].used_percent, Some(0.0));
+        assert!((dom_parsed.windows[1].used_percent.unwrap() - 1.26).abs() < 0.001);
+        assert_eq!(
+            dom_parsed.windows[1].resets_at,
+            Some(now + (3 * 86400 + 3600) * 1000)
+        );
+        assert!((dom_parsed.windows[2].used_percent.unwrap() - 0.63).abs() < 0.001);
     }
 }

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { DisplayMode, ProviderSnapshot, QuotaWindow } from "./types";
 import { computeElapsedPercent, formatDuration, level, projectPace } from "./pace";
@@ -139,9 +140,31 @@ export function ProviderCard({
 }) {
   const t = I18N[lang];
   const isEn = lang === "en";
+  const [syncingSilent, setSyncingSilent] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const displayName = localizeBackendText(snap.name, lang);
   const displayPlan = snap.plan ? localizeBackendText(snap.plan, lang) : null;
   const isWebProvider = WEB_LOGIN_IDS.has(snap.id);
+
+  const runSilentTurboSync = async () => {
+    if (demo || syncingSilent) return;
+    setSyncingSilent(true);
+    setSyncNotice(null);
+    try {
+      const count = await invoke<number>("sync_turbo_silent", { providerId: snap.id });
+      if (count === 0) {
+        setSyncNotice(
+          isEn
+            ? "No active subscription/session found on disk yet — click 'Open Web ↗' if you need to sign in."
+            : "暂未在磁盘凭证检出有效套餐（若该站使用内存临时登录或尚未开通套餐，可点右侧「打开网页 ↗」登录一次）",
+        );
+      }
+    } catch (e) {
+      setSyncNotice(String(e));
+    } finally {
+      setSyncingSilent(false);
+    }
+  };
 
   const openWebLogin = () => {
     if (!demo) {
@@ -167,10 +190,11 @@ export function ProviderCard({
             <button
               type="button"
               className="card-mini-act"
-              onClick={openWebLogin}
-              title={isEn ? "Re-sync web session" : "打开网页刷新会话"}
+              onClick={runSilentTurboSync}
+              disabled={syncingSilent}
+              title={isEn ? "Silently refresh from Turbo Browser" : "后台静默从 Turbo 现有凭证刷新（不开新网页）"}
             >
-              ↗
+              {syncingSilent ? "…" : "↻"}
             </button>
           )}
           {onRemove && (
@@ -195,10 +219,27 @@ export function ProviderCard({
         <div className="q-web-connect">
           <span>{localizeBackendText(snap.status.hint, lang)}</span>
           {isWebProvider && (
-            <button type="button" className="btn-primary compact-btn" onClick={openWebLogin}>
-              {isEn ? "Open in Turbo Browser ↗" : "用 Turbo 浏览器同步 ↗"}
-            </button>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn-primary compact-btn"
+                onClick={runSilentTurboSync}
+                disabled={syncingSilent}
+              >
+                {syncingSilent
+                  ? (isEn ? "Reading Turbo Credentials…" : "正在后台读取现有凭证…")
+                  : (isEn ? "Sync Existing Turbo Session" : "静默读取现有登录")}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary compact-btn"
+                onClick={openWebLogin}
+              >
+                {isEn ? "Open Web ↗" : "打开网页 ↗"}
+              </button>
+            </div>
           )}
+          {syncNotice && <div className="q-muted-line">{syncNotice}</div>}
         </div>
       )}
 

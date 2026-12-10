@@ -174,7 +174,13 @@ export function MiniCapsule({
   const [controlsHovered, setControlsHovered] = useState(false);
   const stripRef = useRef<HTMLDivElement | null>(null);
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
-  const dragOriginRef = useRef<{ x: number; y: number; pointerId: number; started: boolean } | null>(null);
+  const dragOriginRef = useRef<{
+    x: number;
+    y: number;
+    pointerId: number;
+    el: HTMLButtonElement;
+    started: boolean;
+  } | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
   const lang = resolveLang(config.lang);
   const t = I18N[lang];
@@ -261,16 +267,27 @@ export function MiniCapsule({
   const handleStripPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!inTauri || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
-    const interactive = target?.closest("button");
-    if (!interactive) {
+    // Never capture pointers over `.dock-controls` (Eye, Flip Horizontal/Vertical, Expand) so native button `onClick` ALWAYS fires!
+    if (target?.closest(".dock-controls")) {
+      return;
+    }
+    const slotBtn = target?.closest("button.dock-slot") as HTMLButtonElement | null;
+    if (!slotBtn) {
       e.preventDefault();
       startNativeDrag();
       return;
     }
+    // Capture pointer on the `.dock-slot` button itself (not parent `div`), preserving W3C `click` target on release!
     try {
-      e.currentTarget.setPointerCapture(e.pointerId);
+      slotBtn.setPointerCapture(e.pointerId);
     } catch {}
-    dragOriginRef.current = { x: e.screenX, y: e.screenY, pointerId: e.pointerId, started: false };
+    dragOriginRef.current = {
+      x: e.screenX,
+      y: e.screenY,
+      pointerId: e.pointerId,
+      el: slotBtn,
+      started: false,
+    };
   };
 
   const handleStripPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -278,7 +295,7 @@ export function MiniCapsule({
     if (!orig || orig.started) return;
     if ((e.buttons & 1) === 0) {
       try {
-        e.currentTarget.releasePointerCapture(orig.pointerId);
+        orig.el.releasePointerCapture(orig.pointerId);
       } catch {}
       dragOriginRef.current = null;
       return;
@@ -289,18 +306,18 @@ export function MiniCapsule({
       orig.started = true;
       suppressClickUntilRef.current = Date.now() + 450;
       try {
-        e.currentTarget.releasePointerCapture(orig.pointerId);
+        orig.el.releasePointerCapture(orig.pointerId);
       } catch {}
       dragOriginRef.current = null;
       startNativeDrag();
     }
   };
 
-  const handleStripPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleStripPointerUp = () => {
     const orig = dragOriginRef.current;
     if (orig) {
       try {
-        e.currentTarget.releasePointerCapture(orig.pointerId);
+        orig.el.releasePointerCapture(orig.pointerId);
       } catch {}
     }
     dragOriginRef.current = null;

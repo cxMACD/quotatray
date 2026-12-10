@@ -43,6 +43,7 @@ struct AppState {
     capsule_move_seq: AtomicI64,
     last_refresh_ms: AtomicI64,
     last_hide_ms: AtomicI64,
+    last_headless_probe_ms: AtomicI64,
 }
 
 #[tauri::command]
@@ -225,6 +226,27 @@ async fn open_web_login(provider_id: String) -> Result<String, String> {
         .map_err(|e| format!("启动 Turbo 浏览器异常: {e}"))?
 }
 
+/// Zero-window silent sync: reads existing logged-in cookies directly from the user's main
+/// Turbo Browser profile in the background without opening any browser tab or window!
+#[tauri::command]
+async fn sync_turbo_silent(
+    state: State<'_, Arc<AppState>>,
+    provider_id: Option<String>,
+) -> Result<usize, String> {
+    let targets = match provider_id {
+        Some(pid) => vec![pid],
+        None => config::load()
+            .map(|c| c.enabled_apps)
+            .unwrap_or_default(),
+    };
+    turbo_browser::sync_headless_from_existing_turbo(
+        &state.ctx.http,
+        &targets,
+        &state.local_wake,
+    )
+    .await
+}
+
 #[tauri::command]
 async fn open_turbo_extension_dir() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(turbo_browser::open_turbo_extension_setup)
@@ -287,6 +309,46 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
         .store(model::now_ms(), Ordering::Relaxed);
     *state.snaps.lock().await = snaps.clone();
     let _ = app.emit("quota-updated", &snaps);
+
+    // Automatically & silently pull any stale/missing web provider quotas from existing Turbo Browser
+    // cookies in the background (`0` windows opened on user's screen!).
+    let now = model::now_ms();
+    let last_probe = state.last_headless_probe_ms.load(Ordering::Relaxed);
+    let min_gap_ms = if force_manual {
+        5_000
+    } else {
+        (cfg.poll_minutes.max(10) as i64) * 60_000
+    };
+    if now - last_probe >= min_gap_ms {
+        let stored = providers::web_agents::load_all_stored();
+        let max_cache_age_ms = (cfg.poll_minutes.max(5) as i64) * 60_000;
+        let targets: Vec<String> = cfg
+            .enabled_apps
+            .iter()
+            .filter(|id| {
+                matches!(
+                    id.as_str(),
+                    "chatgpt-web" | "grok-web" | "muse-web" | "aliyun-coding" | "volcengine-coding"
+                ) && !cfg.disabled.contains(id)
+            })
+            .filter(|id| {
+                force_manual
+                    || stored
+                        .get(*id)
+                        .is_none_or(|entry| now - entry.saved_at_ms >= max_cache_age_ms)
+            })
+            .cloned()
+            .collect();
+
+        if !targets.is_empty() {
+            state.last_headless_probe_ms.store(now, Ordering::Relaxed);
+            let http = state.ctx.http.clone();
+            let lw = state.local_wake.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = turbo_browser::sync_headless_from_existing_turbo(&http, &targets, &lw).await;
+            });
+        }
+    }
 }
 
 /// Fast-tier local-only refresh (`< 2 ms`, zero network I/O) triggered when watched local files change.
@@ -645,20 +707,34 @@ fn cli_status(json: bool, fast_local: bool) -> i32 {
         }
     };
     let mut cache = cache::StabilityCache::load_from_disk();
+    let ctx = providers::Ctx::new();
     let snaps = if fast_local {
-        rt.block_on(providers::fetch_local_fast(
-            &providers::Ctx::new(),
-            &cfg,
-            &mut cache,
-            &[],
-        ))
+        rt.block_on(providers::fetch_local_fast(&ctx, &cfg, &mut cache, &[]))
     } else {
-        rt.block_on(providers::fetch_all(
-            &providers::Ctx::new(),
-            &cfg,
-            &mut cache,
-            true,
-        ))
+        rt.block_on(async {
+            let stored = providers::web_agents::load_all_stored();
+            let missing_web: Vec<String> = cfg
+                .enabled_apps
+                .iter()
+                .filter(|id| {
+                    matches!(
+                        id.as_str(),
+                        "chatgpt-web" | "grok-web" | "muse-web" | "aliyun-coding" | "volcengine-coding"
+                    ) && !stored.contains_key(*id)
+                })
+                .cloned()
+                .collect();
+            if !missing_web.is_empty() {
+                let dummy_wake = Arc::new(Notify::new());
+                let _ = turbo_browser::sync_headless_from_existing_turbo(
+                    &ctx.http,
+                    &missing_web,
+                    &dummy_wake,
+                )
+                .await;
+            }
+            providers::fetch_all(&ctx, &cfg, &mut cache, true).await
+        })
     };
     if json {
         println!(
@@ -739,6 +815,7 @@ pub fn run() {
         capsule_move_seq: AtomicI64::new(0),
         last_refresh_ms: AtomicI64::new(0),
         last_hide_ms: AtomicI64::new(0),
+        last_headless_probe_ms: AtomicI64::new(0),
     });
 
     tauri::Builder::default()
@@ -775,6 +852,7 @@ pub fn run() {
             check_update,
             install_update,
             open_web_login,
+            sync_turbo_silent,
             open_turbo_extension_dir
         ])
         .on_window_event(|window, event| match event {

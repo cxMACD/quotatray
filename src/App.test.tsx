@@ -158,6 +158,27 @@ describe("QuotaTray Whitelist App Picker, Web Agents & Credits-Only Rules", () =
     // Both checked apps (one notConfigured in snaps, one newly checked before snaps loaded) appear on the tab bar!
     expect(container.querySelectorAll("button.dock-slot").length).toBe(2);
     expect(screen.getAllByText("待同步").length).toBe(2);
+
+    // Clicking the horizontal/vertical flip button in `.dock-controls` MUST fire `onClick` cleanly (even with `inTauri={true}`)!
+    let currentCfg: Config = { ...cfg, capsuleOrientation: "vertical" };
+    const { container: c2, rerender } = render(
+      <MiniCapsule
+        snaps={snaps}
+        config={currentCfg}
+        inTauri={true}
+        onUpdateConfig={(next) => {
+          currentCfg = next;
+        }}
+      />,
+    );
+    expect(c2.querySelector(".dock-strip")?.classList.contains("vertical")).toBe(true);
+    const flipBtn = c2.querySelectorAll(".dock-controls .dock-btn")[1] as HTMLButtonElement;
+    fireEvent.pointerDown(flipBtn, { button: 0, pointerId: 1 });
+    fireEvent.pointerUp(flipBtn, { button: 0, pointerId: 1 });
+    fireEvent.click(flipBtn);
+    expect(currentCfg.capsuleOrientation).toBe("horizontal");
+    rerender(<MiniCapsule snaps={snaps} config={currentCfg} inTauri={true} />);
+    expect(c2.querySelector(".dock-strip")?.classList.contains("horizontal")).toBe(true);
   });
 
   it("displays stale cache badge during transient network fallback", () => {
