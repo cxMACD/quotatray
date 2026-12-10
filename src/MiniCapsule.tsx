@@ -10,12 +10,24 @@ interface DockSlot {
   rawName: string;
   name: string;
   badgeText: string;
+  showBar: boolean;
   barPct: number;
   lv: "ok" | "warn" | "critical" | "none";
 }
 
+function compactCreditsBadge(detail: string, fallback: string): string {
+  // e.g. "1610 积分" -> "1610", "1.00B 积分" -> "1.0B", "¥86.40" -> "¥86.4"
+  const mPts = detail.match(/(\d+(?:\.\d+)?[MBK]?)\s*(?:积分|pts|Credits)/i);
+  if (mPts) return mPts[1].replace(/\.00([MBK])/, "$1");
+  const mMoney = detail.match(/[¥$]\d+(?:\.\d+)?/);
+  if (mMoney) return mMoney[0];
+  const mNum = detail.match(/\d+(?:\.\d+)?[MBK]?/);
+  return mNum?.[0] ?? fallback;
+}
+
 function buildSlots(
   snaps: ProviderSnapshot[],
+  enabledApps: string[] | undefined,
   disabled: string[],
   capsuleHidden: string[],
   displayMode: DisplayMode,
@@ -23,10 +35,16 @@ function buildSlots(
   critical: number,
   lang: ResolvedLang,
 ): DockSlot[] {
+  const hasExplicitWhitelist = enabledApps != null && enabledApps.length > 0;
+  const enabledSet = new Set(enabledApps ?? []);
   const hiddenSet = new Set([...(disabled ?? []), ...(capsuleHidden ?? [])]);
   const slots: DockSlot[] = [];
+
   for (const s of snaps) {
     if (hiddenSet.has(s.id)) continue;
+    if (hasExplicitWhitelist && !s.id.startsWith("account:") && !enabledSet.has(s.id)) {
+      continue;
+    }
     if (s.status.kind !== "ok" || s.windows.length === 0) continue;
 
     let tightestUsed: number | null = null;
@@ -48,21 +66,22 @@ function buildSlots(
         rawName: s.name,
         name: localizedName,
         badgeText: `${shown}%`,
+        showBar: true,
         barPct: shown,
         lv,
       });
     } else {
+      // Credits / Points / Balance platform: show ONLY remaining credits number, NO percentage bar!
       const firstDetail = s.windows[0]?.detail ?? "";
-      const mMoney = firstDetail.match(/[¥$]\d+(\.\d+)?/);
-      const mMs = firstDetail.match(/\d+ms/);
-      const short = mMoney?.[0] ?? mMs?.[0] ?? I18N[lang].dockOnlineShort;
+      const short = compactCreditsBadge(firstDetail, I18N[lang].dockOnlineShort);
       slots.push({
         id: s.id,
         rawName: s.name,
         name: localizedName,
         badgeText: short,
-        barPct: 100,
-        lv: "ok",
+        showBar: false,
+        barPct: 0,
+        lv: "none",
       });
     }
     if (slots.length >= 12) break;
@@ -91,6 +110,7 @@ export function MiniCapsule({
     () =>
       buildSlots(
         snaps,
+        config.enabledApps,
         config.disabled ?? [],
         config.capsuleHidden ?? [],
         config.displayMode,
@@ -100,6 +120,7 @@ export function MiniCapsule({
       ),
     [
       snaps,
+      config.enabledApps,
       config.disabled,
       config.capsuleHidden,
       config.displayMode,
@@ -111,7 +132,6 @@ export function MiniCapsule({
 
   const isVertical = config.capsuleOrientation === "vertical";
 
-  // Measure the exact intrinsic bounding box of `.dock-strip` so unchecked apps leave 0px of empty space!
   const syncWindowToIntrinsicBounds = () => {
     if (!inTauri || !stripRef.current) return;
     const rect = stripRef.current.getBoundingClientRect();
@@ -204,16 +224,22 @@ export function MiniCapsule({
               className="dock-slot"
               onClick={openPopover}
               onContextMenu={(e) => hideSlotFromBar(e, slot.id)}
-              title={t.dockSlotTip(slot.name, config.displayMode === "remaining", slot.badgeText)}
+              title={
+                slot.showBar
+                  ? t.dockSlotTip(slot.name, config.displayMode === "remaining", slot.badgeText)
+                  : `${slot.name} (${slot.badgeText})`
+              }
             >
               <BrandIcon id={slot.id} name={slot.rawName} size={26} />
               <span className={`dock-pct ${slot.lv}`}>{slot.badgeText}</span>
-              <div className="dock-bar">
-                <div
-                  className={`dock-bar-fill ${slot.lv}`}
-                  style={{ width: `${Math.max(8, Math.min(100, slot.barPct))}%` }}
-                />
-              </div>
+              {slot.showBar && (
+                <div className="dock-bar">
+                  <div
+                    className={`dock-bar-fill ${slot.lv}`}
+                    style={{ width: `${Math.max(8, Math.min(100, slot.barPct))}%` }}
+                  />
+                </div>
+              )}
             </button>
           ))}
         </div>

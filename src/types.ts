@@ -69,6 +69,7 @@ export interface Config {
   capsuleX?: number | null;
   capsuleY?: number | null;
   hotkey: string;
+  enabledApps: string[];
   autoDiscover: boolean;
   disabled: string[];
   capsuleHidden: string[];

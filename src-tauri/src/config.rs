@@ -28,7 +28,10 @@ pub struct Config {
     pub capsule_y: Option<i32>,
     /// Global shortcut to toggle the tray popover.
     pub hotkey: String,
-    /// Automatically read-only scan `~/.cc-switch/cc-switch.db` and CLI configs for upstream quotas.
+    /// Whitelist of provider IDs explicitly chosen by the user to display in the panel & dock bar.
+    /// Defaults to `["antigravity"]` so zero unconfigured ports or empty cards clutter the UI.
+    pub enabled_apps: Vec<String>,
+    /// Automatically read-only scan `~/.cc-switch/cc-switch.db` (off by default in whitelist mode).
     pub auto_discover: bool,
     /// Provider IDs explicitly switched off globally by the user.
     pub disabled: Vec<String>,
@@ -64,7 +67,8 @@ impl Default for Config {
             capsule_x: None,
             capsule_y: None,
             hotkey: "Alt+Q".into(),
-            auto_discover: true,
+            enabled_apps: vec!["antigravity".into()],
+            auto_discover: false,
             disabled: vec![],
             capsule_hidden: vec![],
             cursor_token: None,

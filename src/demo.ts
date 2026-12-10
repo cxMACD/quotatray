@@ -2,6 +2,15 @@ import type { ProviderSnapshot } from "./types";
 
 const H = 3600_000;
 
+export const DEMO_ENABLED_APPS = [
+  "antigravity",
+  "chatgpt-web",
+  "grok-web",
+  "muse-web",
+  "claude",
+  "qoder",
+];
+
 export function demoSnapshots(): ProviderSnapshot[] {
   const now = Date.now();
   const ok = { kind: "ok" as const };
@@ -22,6 +31,45 @@ export function demoSnapshots(): ProviderSnapshot[] {
       ],
     },
     {
+      id: "chatgpt-web",
+      name: "ChatGPT & Dots",
+      category: "web",
+      plan: "Pro",
+      source: "chatgpt.com 网页实时会话",
+      status: ok,
+      fetchedAt: now,
+      windows: [
+        { id: "primary", label: "5 小时窗口", usedPercent: 22, resetsAt: now + 3.8 * H, windowSeconds: 18000, detail: null },
+        { id: "secondary", label: "每周额度 (ChatGPT & Dots)", usedPercent: 35, resetsAt: now + 4.6 * 24 * H, windowSeconds: 604800, detail: null },
+      ],
+    },
+    {
+      id: "grok-web",
+      name: "Grok / Grok Bot",
+      category: "web",
+      plan: "SuperGrok",
+      source: "grok.com 网页实时会话",
+      status: ok,
+      fetchedAt: now,
+      windows: [
+        { id: "weekly", label: "每周共享池 (Grok & Bot)", usedPercent: 31, resetsAt: now + 5.2 * 24 * H, windowSeconds: 604800, detail: null },
+        { id: "default_win", label: "对话窗口 (Grok) (2h)", usedPercent: 18, resetsAt: now + 1.4 * H, windowSeconds: 7200, detail: "余 82/100" },
+      ],
+    },
+    {
+      id: "muse-web",
+      name: "Meta Muse",
+      category: "web",
+      plan: "Power",
+      source: "muse.ai 网页实时会话",
+      status: ok,
+      fetchedAt: now,
+      windows: [
+        { id: "weekly_tokens", label: "每周 Token 额度", usedPercent: 26, resetsAt: now + 4.8 * 24 * H, windowSeconds: 604800, detail: "余 370M / 500M" },
+        { id: "extra_credits", label: "剩余积分包", usedPercent: null, resetsAt: null, windowSeconds: null, detail: "1.00B 积分" },
+      ],
+    },
+    {
       id: "claude",
       name: "Claude Code",
       category: "cli",
@@ -35,30 +83,6 @@ export function demoSnapshots(): ProviderSnapshot[] {
       ],
     },
     {
-      id: "account:0",
-      name: "智谱 GLM Coding",
-      category: "codingPlan",
-      plan: "GLM Pro",
-      source: "open.bigmodel.cn quota/limit",
-      status: ok,
-      fetchedAt: now,
-      windows: [
-        { id: "glm_5h", label: "5 小时 Token 限额", usedPercent: 41, resetsAt: now + 2.4 * H, windowSeconds: 18000, detail: null },
-      ],
-    },
-    {
-      id: "trae",
-      name: "Trae",
-      category: "ide",
-      plan: "Trae Pro",
-      source: "api.trae.com.cn entitlement",
-      status: ok,
-      fetchedAt: now,
-      windows: [
-        { id: "pack_0", label: "Fast 请求", usedPercent: 25, resetsAt: now + 18 * 24 * H, windowSeconds: 2592000, detail: "已用 150 / 600" },
-      ],
-    },
-    {
       id: "qoder",
       name: "Qoder",
       category: "ide",
@@ -67,31 +91,7 @@ export function demoSnapshots(): ProviderSnapshot[] {
       status: ok,
       fetchedAt: now,
       windows: [
-        { id: "credits", label: "Big Model Credits", usedPercent: 19.5, resetsAt: now + 20 * 24 * H, windowSeconds: 2592000, detail: "剩余 1610 / 2000" },
-      ],
-    },
-    {
-      id: "codebuddy",
-      name: "WorkBuddy",
-      category: "ide",
-      plan: "Pro",
-      source: "workbuddy-ai/workbuddy.db",
-      status: ok,
-      fetchedAt: now,
-      windows: [
-        { id: "cb_credits", label: "月度 Credits", usedPercent: 32, resetsAt: now + 16 * 24 * H, windowSeconds: 2592000, detail: "剩余 680 / 1000" },
-      ],
-    },
-    {
-      id: "account:1",
-      name: "DeepSeek",
-      category: "balance",
-      plan: null,
-      source: "api.deepseek.com/user/balance",
-      status: ok,
-      fetchedAt: now,
-      windows: [
-        { id: "balance_CNY", label: "可用余额 CNY", usedPercent: null, resetsAt: null, windowSeconds: null, detail: "¥86.40" },
+        { id: "credits", label: "剩余积分", usedPercent: null, resetsAt: null, windowSeconds: null, detail: "1610 积分" },
       ],
     },
   ];

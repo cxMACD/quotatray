@@ -175,13 +175,13 @@ SOCIAL_HTML = """<!doctype html>
       <div>电量剩余 % / 已用 % 一键切换 · Pace Tick 时间刻度 · 7×24h 零卡死</div>
     </div>
     <div class="dock-box">
-      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=frost-glass&orient=horizontal&hide=account:1"></iframe>
+      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=frost-glass&orient=horizontal"></iframe>
     </div>
   </div>
 
   <div class="visuals">
     <div class="v-strip">
-      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=obsidian-glass&orient=vertical&hide=codebuddy,account:1"></iframe>
+      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=obsidian-glass&orient=vertical&hide=claude,qoder"></iframe>
     </div>
     <div class="popover">
       <iframe allowtransparency="true" src="/index.html?demo=1&theme=obsidian-glass&mode=remaining"></iframe>

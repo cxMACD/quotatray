@@ -1,7 +1,10 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { DisplayMode, ProviderSnapshot, QuotaWindow } from "./types";
 import { computeElapsedPercent, formatDuration, level, projectPace } from "./pace";
 import { BrandIcon } from "./BrandIcon";
 import { I18N, localizeBackendText, type ResolvedLang } from "./i18n";
+
+const WEB_LOGIN_IDS = new Set(["chatgpt-web", "grok-web", "muse-web"]);
 
 function formatPct(val: number): string {
   const clamped = Math.max(0, Math.min(100, val));
@@ -72,7 +75,7 @@ function WindowRow({
               {isRemaining ? t.pctRemaining(formatPct(shownPct)) : t.pctUsed(formatPct(shownPct))}
             </span>
           ) : (
-            <span className="q-balance">{localizedDetail ?? "—"}</span>
+            <span className="q-credits-pill">{localizedDetail ?? "—"}</span>
           )}
         </div>
       </div>
@@ -116,6 +119,8 @@ export function ProviderCard({
   critical,
   displayMode,
   lang = "zh",
+  demo = false,
+  onRemove,
 }: {
   snap: ProviderSnapshot;
   now: number;
@@ -123,10 +128,20 @@ export function ProviderCard({
   critical: number;
   displayMode: DisplayMode;
   lang?: ResolvedLang;
+  demo?: boolean;
+  onRemove?: (id: string) => void;
 }) {
   const t = I18N[lang];
+  const isEn = lang === "en";
   const displayName = localizeBackendText(snap.name, lang);
   const displayPlan = snap.plan ? localizeBackendText(snap.plan, lang) : null;
+  const isWebProvider = WEB_LOGIN_IDS.has(snap.id);
+
+  const openWebLogin = () => {
+    if (!demo) {
+      invoke("open_web_login", { providerId: snap.id }).catch(() => {});
+    }
+  };
 
   return (
     <article className={`q-card ${snap.status.kind === "error" ? "is-error" : ""}`}>
@@ -140,11 +155,45 @@ export function ProviderCard({
             </span>
           )}
         </div>
-        {displayPlan && <span className="q-plan">{displayPlan}</span>}
+        <div className="q-head-right">
+          {displayPlan && <span className="q-plan">{displayPlan}</span>}
+          {isWebProvider && snap.status.kind === "ok" && !demo && (
+            <button
+              type="button"
+              className="card-mini-act"
+              onClick={openWebLogin}
+              title={isEn ? "Re-sync web session" : "打开网页刷新会话"}
+            >
+              ↗
+            </button>
+          )}
+          {onRemove && (
+            <button
+              type="button"
+              className="card-mini-act remove"
+              onClick={() => onRemove(snap.id)}
+              title={isEn ? "Hide this app" : "取消显示此应用"}
+              aria-label={isEn ? `Hide ${displayName}` : `隐藏 ${displayName}`}
+            >
+              ×
+            </button>
+          )}
+        </div>
       </header>
 
       {snap.status.kind === "error" && (
         <div className="q-error-box">{localizeBackendText(snap.status.message, lang)}</div>
+      )}
+
+      {snap.status.kind === "notConfigured" && (
+        <div className="q-web-connect">
+          <span>{localizeBackendText(snap.status.hint, lang)}</span>
+          {isWebProvider && (
+            <button type="button" className="btn-primary compact-btn" onClick={openWebLogin}>
+              {isEn ? "Sign in via Web ↗" : "登录网页同步 ↗"}
+            </button>
+          )}
+        </div>
       )}
 
       {snap.status.kind === "ok" && snap.windows.length === 0 && (

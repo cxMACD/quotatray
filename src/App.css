@@ -201,11 +201,13 @@ body,
   font: inherit;
   font-size: 11px;
   font-weight: 600;
-  padding: 2px 8px;
+  padding: 2px 6.5px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--card-subtle);
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 140ms ease;
 }
@@ -1084,6 +1086,108 @@ select {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.q-head-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.card-mini-act {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+.q-card:hover .card-mini-act {
+  opacity: 1;
+}
+.card-mini-act:hover {
+  background: var(--card-subtle);
+  color: var(--text);
+}
+.card-mini-act.remove:hover {
+  color: var(--bar-critical);
+}
+
+.q-credits-pill {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--card-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1.5px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.q-web-connect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--card-subtle);
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+
+.mode-pill.apps-pill.active {
+  background: var(--bar);
+  border-color: var(--bar);
+  color: #ffffff;
+}
+
+.picker-banner {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  background: var(--card-subtle);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+
+.app-pick-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.app-pick-wrap .app-pick-chip {
+  width: 100%;
+}
+
+.web-auth-mini {
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 550;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(76, 139, 245, 0.4);
+  background: transparent;
+  color: var(--bar);
+  cursor: pointer;
+  text-align: center;
+}
+.web-auth-mini:hover {
+  background: var(--accent-soft);
+}
+
+.drawer-foot.between {
+  justify-content: space-between;
 }
 
 .app-pick-mark {

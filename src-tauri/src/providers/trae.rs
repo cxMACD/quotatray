@@ -116,20 +116,10 @@ pub fn parse_entitlement_api(body: &Value) -> Fetched {
                 .or_else(|| p.get("end_time"))
                 .and_then(as_i64)
                 .map(epoch_to_ms);
-            let start_ms = detail_obj
-                .get("start_time")
-                .or_else(|| p.get("start_time"))
-                .and_then(as_i64)
-                .map(epoch_to_ms);
-            let win_secs = match (start_ms, end_ms) {
-                (Some(s), Some(e)) if e > s => Some((e - s) / 1000),
-                _ => Some(30 * 86400),
-            };
+            let rem = (l - u).max(0.0);
             windows.push(
-                QuotaWindow::percent(&format!("pack_{idx}"), pack_name, u / l * 100.0)
-                    .resets(end_ms)
-                    .window(win_secs)
-                    .with_detail(Some(format!("已用 {u:.0} / {l:.0}"))),
+                QuotaWindow::credits(&format!("pack_{idx}"), pack_name, format!("{rem:.0} 积分"))
+                    .resets(end_ms),
             );
         }
     }
@@ -199,8 +189,8 @@ mod tests {
         });
         let f = parse_entitlement_api(&body);
         assert_eq!(f.plan.as_deref(), Some("Trae Pro"));
-        assert_eq!(f.windows[0].used_percent, Some(25.0));
-        assert_eq!(f.windows[0].detail.as_deref(), Some("已用 150 / 600"));
+        assert_eq!(f.windows[0].used_percent, None);
+        assert_eq!(f.windows[0].detail.as_deref(), Some("450 积分"));
     }
 
     #[test]

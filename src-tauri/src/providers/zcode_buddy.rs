@@ -146,11 +146,7 @@ pub fn parse_codebuddy_credits(body: &Value) -> Vec<QuotaWindow> {
         && t > 0.0
     {
         let rem = (t - u).max(0.0);
-        return vec![
-            QuotaWindow::percent("credits", "月度 Credits", u / t * 100.0)
-                .window(Some(30 * 86400))
-                .with_detail(Some(format!("剩余 {rem:.0} / {t:.0}"))),
-        ];
+        return vec![QuotaWindow::credits("credits", "剩余积分", format!("{rem:.0} 积分"))];
     }
     vec![]
 }
@@ -173,7 +169,7 @@ mod tests {
 
         let cb = json!({"data": {"usedCredits": 300, "totalCredits": 1000}});
         let w = parse_codebuddy_credits(&cb);
-        assert_eq!(w[0].used_percent, Some(30.0));
-        assert_eq!(w[0].detail.as_deref(), Some("剩余 700 / 1000"));
+        assert_eq!(w[0].used_percent, None);
+        assert_eq!(w[0].detail.as_deref(), Some("700 积分"));
     }
 }

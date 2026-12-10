@@ -55,6 +55,11 @@ impl QuotaWindow {
         }
     }
 
+    /// Credits / Points bucket: displays ONLY remaining credits/points without a 0..100% progress bar.
+    pub fn credits(id: &str, label: &str, remaining_text: impl Into<String>) -> Self {
+        Self::balance(id, label, remaining_text)
+    }
+
     pub fn resets(mut self, at_ms: Option<i64>) -> Self {
         self.resets_at = at_ms.filter(|&t| t > 0);
         self

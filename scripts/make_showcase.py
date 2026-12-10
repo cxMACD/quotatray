@@ -146,9 +146,9 @@ SHOWCASE_HTML = """<!doctype html>
 
   <div class="top-dock">
     <div class="h-dock-frame">
-      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=frost-glass&orient=horizontal&hide=account:1"></iframe>
+      <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=frost-glass&orient=horizontal"></iframe>
     </div>
-    <div class="caption">Multi-Agent Horizontal Dock · 自选显示应用（取消勾选即紧缩零留空 · 鼠标移入幽灵避让）</div>
+    <div class="caption">Whitelist Multi-Agent Dock · 白名单自选应用（仅显示勾选平台 · 积分类纯数值无进度条）</div>
   </div>
 
   <div class="main-stage">
@@ -161,7 +161,7 @@ SHOWCASE_HTML = """<!doctype html>
 
     <div class="col">
       <div class="v-dock-wrap">
-        <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=obsidian-glass&orient=vertical&hide=codebuddy,account:1"></iframe>
+        <iframe allowtransparency="true" src="/index.html?demo=1&view=capsule&theme=obsidian-glass&orient=vertical&hide=claude,qoder"></iframe>
       </div>
       <div class="caption">纵向自选条</div>
     </div>

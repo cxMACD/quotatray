@@ -4,8 +4,9 @@ import { listen } from "@tauri-apps/api/event";
 import type { CapsuleOrientation, Config, DisplayMode, LangId, ProviderSnapshot, ThemeId, UpdateInfo } from "./types";
 import { ProviderCard } from "./ProviderCard";
 import { DEFAULT_CONFIG, Settings } from "./Settings";
+import { AppPicker } from "./AppPicker";
 import { MiniCapsule } from "./MiniCapsule";
-import { demoSnapshots } from "./demo";
+import { DEMO_ENABLED_APPS, demoSnapshots } from "./demo";
 import { I18N, resolveLang } from "./i18n";
 import "./App.css";
 
@@ -18,6 +19,7 @@ const urlMode = params.get("mode") as DisplayMode | null;
 const urlOrient = params.get("orient") as CapsuleOrientation | null;
 const urlLang = params.get("lang") as LangId | null;
 const urlHide = params.get("hide");
+const urlApps = params.get("apps");
 
 function applyTheme(theme: ThemeId) {
   let resolved: Exclude<ThemeId, "system"> = "obsidian-glass";
@@ -51,9 +53,14 @@ function sortSnapshots(list: ProviderSnapshot[]): ProviderSnapshot[] {
 export default function App() {
   const [snaps, setSnaps] = useState<ProviderSnapshot[]>(demo ? demoSnapshots() : []);
   const [loading, setLoading] = useState(!demo);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"list" | "picker" | "settings">("list");
   const [config, setConfig] = useState<Config>({
     ...DEFAULT_CONFIG,
+    enabledApps: urlApps
+      ? urlApps.split(",").filter(Boolean)
+      : demo
+        ? DEMO_ENABLED_APPS
+        : DEFAULT_CONFIG.enabledApps,
     ...(urlTheme ? { theme: urlTheme } : {}),
     ...(urlMode ? { displayMode: urlMode } : {}),
     ...(urlOrient ? { capsuleOrientation: urlOrient } : {}),
@@ -64,6 +71,7 @@ export default function App() {
   const [availableUpdate, setAvailableUpdate] = useState<string | null>(null);
 
   const lang = resolveLang(config.lang);
+  const isEn = lang === "en";
   const t = I18N[lang];
 
   useEffect(() => {
@@ -72,9 +80,9 @@ export default function App() {
 
   useEffect(() => {
     if (typeof document !== "undefined") {
-      document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
+      document.documentElement.lang = isEn ? "en" : "zh-CN";
     }
-  }, [lang]);
+  }, [isEn]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -124,6 +132,7 @@ export default function App() {
         setConfig({
           ...DEFAULT_CONFIG,
           ...c,
+          enabledApps: c.enabledApps ?? DEFAULT_CONFIG.enabledApps,
           disabled: c.disabled ?? [],
           capsuleHidden: c.capsuleHidden ?? [],
         });
@@ -140,6 +149,7 @@ export default function App() {
       setConfig({
         ...DEFAULT_CONFIG,
         ...e.payload,
+        enabledApps: e.payload.enabledApps ?? DEFAULT_CONFIG.enabledApps,
         disabled: e.payload.disabled ?? [],
         capsuleHidden: e.payload.capsuleHidden ?? [],
       });
@@ -176,22 +186,41 @@ export default function App() {
     }
   }, []);
 
-  const toggleDisplayMode = async () => {
-    const nextMode: DisplayMode = config.displayMode === "remaining" ? "used" : "remaining";
-    const next = { ...config, displayMode: nextMode };
+  const persistConfig = async (next: Config) => {
     setConfig(next);
     if (!demo) {
       await invoke("save_config", { cfg: next }).catch(() => {});
     }
   };
 
+  const toggleWhitelistApp = async (id: string) => {
+    if (id.startsWith("account:")) {
+      const nextDisabled = config.disabled.includes(id)
+        ? config.disabled.filter((d) => d !== id)
+        : [...config.disabled, id];
+      await persistConfig({ ...config, disabled: nextDisabled });
+      return;
+    }
+    const cur = config.enabledApps ?? [];
+    const isRemoving = cur.includes(id);
+    const nextEnabled = isRemoving ? cur.filter((x) => x !== id) : [...cur, id];
+    const next: Config = {
+      ...config,
+      enabledApps: nextEnabled,
+      disabled: config.disabled.filter((d) => d !== id),
+      capsuleHidden: isRemoving ? config.capsuleHidden : (config.capsuleHidden ?? []).filter((h) => h !== id),
+    };
+    await persistConfig(next);
+  };
+
+  const toggleDisplayMode = async () => {
+    const nextMode: DisplayMode = config.displayMode === "remaining" ? "used" : "remaining";
+    await persistConfig({ ...config, displayMode: nextMode });
+  };
+
   const toggleLanguage = async () => {
     const nextLang: LangId = lang === "zh" ? "en" : "zh";
-    const next = { ...config, lang: nextLang };
-    setConfig(next);
-    if (!demo) {
-      await invoke("save_config", { cfg: next }).catch(() => {});
-    }
+    await persistConfig({ ...config, lang: nextLang });
   };
 
   const togglePin = async () => {
@@ -203,11 +232,7 @@ export default function App() {
   };
 
   const toggleCapsule = async () => {
-    const next = { ...config, showCapsule: !config.showCapsule };
-    setConfig(next);
-    if (!demo) {
-      await invoke("save_config", { cfg: next }).catch(() => {});
-    }
+    await persistConfig({ ...config, showCapsule: !config.showCapsule });
   };
 
   const closeToTray = () => {
@@ -222,22 +247,32 @@ export default function App() {
     el.style.setProperty("--my", `${e.clientY}px`);
   };
 
+  const enabledSet = useMemo(() => new Set(config.enabledApps ?? []), [config.enabledApps]);
   const disabledSet = useMemo(() => new Set(config.disabled ?? []), [config.disabled]);
   const sorted = useMemo(() => sortSnapshots(snaps), [snaps]);
-  const active = useMemo(
-    () => sorted.filter((s) => !disabledSet.has(s.id) && s.status.kind !== "notConfigured"),
-    [sorted, disabledSet],
+
+  // Whitelist rule: ONLY display apps explicitly checked in `enabledApps` (or active user-added `account:*`)!
+  const visibleCards = useMemo(
+    () =>
+      sorted.filter((s) => {
+        if (s.id === "config") return true;
+        if (disabledSet.has(s.id)) return false;
+        if (s.id.startsWith("account:")) return true;
+        return enabledSet.has(s.id);
+      }),
+    [sorted, enabledSet, disabledSet],
   );
+
   const inactive = useMemo(
-    () => sorted.filter((s) => !disabledSet.has(s.id) && s.status.kind === "notConfigured"),
-    [sorted, disabledSet],
+    () => sorted.filter((s) => s.status.kind === "notConfigured"),
+    [sorted],
   );
   const lastFetched = snaps.reduce((m, s) => Math.max(m, s.fetchedAt), 0);
 
   if (isCapsuleView) {
     return (
       <MiniCapsule
-        snaps={active}
+        snaps={visibleCards}
         config={config}
         inTauri={inTauri}
         onUpdateConfig={setConfig}
@@ -271,12 +306,21 @@ export default function App() {
           >
             {t.langPill}
           </button>
+          <button
+            type="button"
+            className={`mode-pill apps-pill ${viewMode === "picker" ? "active" : ""}`}
+            onClick={() => setViewMode(viewMode === "picker" ? "list" : "picker")}
+            title={isEn ? "Select which apps to display" : "勾选要在主面板和标签栏显示的应用"}
+            aria-label="选择应用"
+          >
+            {isEn ? "+ Apps" : "+ 应用"}
+          </button>
           {availableUpdate && (
             <button
               type="button"
               className="mode-pill update-pill"
-              onClick={() => setDrawerOpen(true)}
-              title={lang === "en" ? `Update v${availableUpdate} ready` : `发现新版本 v${availableUpdate}，点击升级`}
+              onClick={() => setViewMode("settings")}
+              title={isEn ? `Update v${availableUpdate} ready` : `发现新版本 v${availableUpdate}，点击升级`}
             >
               ↑ v{availableUpdate}
             </button>
@@ -338,9 +382,9 @@ export default function App() {
 
           <button
             type="button"
-            className={`icon-btn ${drawerOpen ? "active" : ""}`}
-            onClick={() => setDrawerOpen(!drawerOpen)}
-            title={drawerOpen ? t.backToList : t.openSettings}
+            className={`icon-btn ${viewMode === "settings" ? "active" : ""}`}
+            onClick={() => setViewMode(viewMode === "settings" ? "list" : "settings")}
+            title={viewMode === "settings" ? t.backToList : t.openSettings}
             aria-label={t.settingsAria}
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
@@ -370,7 +414,16 @@ export default function App() {
         </div>
       </header>
 
-      {drawerOpen ? (
+      {viewMode === "picker" ? (
+        <AppPicker
+          config={config}
+          snaps={sorted}
+          demo={demo}
+          onToggleApp={toggleWhitelistApp}
+          onOpenSettings={() => setViewMode("settings")}
+          onDone={() => setViewMode("list")}
+        />
+      ) : viewMode === "settings" ? (
         <Settings
           initial={config}
           allSnaps={sorted}
@@ -381,23 +434,23 @@ export default function App() {
           onConfigPreview={(previewCfg) => setConfig(previewCfg)}
           onCancel={() => {
             applyTheme(config.theme);
-            setDrawerOpen(false);
+            setViewMode("list");
           }}
           onSaved={(next) => {
             setConfig(next);
             applyTheme(next.theme);
-            setDrawerOpen(false);
+            setViewMode("list");
             refresh();
           }}
         />
       ) : (
         <>
           <main className="cards-scroll">
-            {loading && active.length === 0 && (
+            {loading && visibleCards.length === 0 && (
               <div className="empty-state">{t.syncingEmpty}</div>
             )}
 
-            {active.map((s) => (
+            {visibleCards.map((s) => (
               <ProviderCard
                 key={s.id}
                 snap={s}
@@ -406,18 +459,20 @@ export default function App() {
                 critical={config.criticalPercent}
                 displayMode={config.displayMode}
                 lang={lang}
+                demo={demo}
+                onRemove={toggleWhitelistApp}
               />
             ))}
 
-            {!loading && active.length === 0 && (
+            {!loading && visibleCards.length === 0 && (
               <div className="empty-state">
-                <p>{t.noActiveChannels}</p>
+                <p>{isEn ? "No apps selected yet" : "当前尚未勾选显示的应用"}</p>
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={() => setDrawerOpen(true)}
+                  onClick={() => setViewMode("picker")}
                 >
-                  {t.addPlanBtn}
+                  {isEn ? "Select Apps to Monitor" : "点击勾选要显示的应用"}
                 </button>
               </div>
             )}
@@ -435,7 +490,7 @@ export default function App() {
                   )
                 : t.readyStatus}
             </span>
-            <span>{t.onlineLocalCount(active.filter((s) => s.status.kind === "ok").length)}</span>
+            <span>{t.onlineLocalCount(visibleCards.filter((s) => s.status.kind === "ok").length)}</span>
           </footer>
         </>
       )}

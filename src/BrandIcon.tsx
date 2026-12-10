@@ -3,6 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type BrandKey =
   | "antigravity"
+  | "chatgpt"
+  | "grok"
+  | "muse"
   | "claude"
   | "codex"
   | "trae"
@@ -23,6 +26,9 @@ export type BrandKey =
 export function resolveBrandKey(id: string, name: string): BrandKey {
   const s = `${id} ${name}`.toLowerCase();
   if (s.includes("antigravity") || s.includes("反重力")) return "antigravity";
+  if (s.includes("chatgpt") || s.includes("dots")) return "chatgpt";
+  if (s.includes("grok") || s.includes("xai")) return "grok";
+  if (s.includes("muse")) return "muse";
   if (s.includes("claude")) return "claude";
   if (s.includes("codex") || s.includes("openai") || s.includes("chatgpt")) return "codex";
   if (s.includes("trae")) return "trae";
@@ -142,7 +148,56 @@ export function BrandIcon({
         </>
       )}
 
-      {/* 2. Anthropic Claude — Terracotta squircle with 12-ray organic starburst */}
+      {/* 2. ChatGPT Web & OpenAI Dots — Obsidian squircle with OpenAI blossom + glowing emerald Dots agent beacon */}
+      {brand === "chatgpt" && (
+        <>
+          <rect width="28" height="28" rx="7" fill="#12141A" />
+          <rect x="0.5" y="0.5" width="27" height="27" rx="6.5" stroke="rgba(255,255,255,0.16)" />
+          <g stroke="#FFFFFF" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" fill="none">
+            <rect x="11" y="6.2" width="6" height="9.6" rx="3" />
+            <rect x="11" y="6.2" width="6" height="9.6" rx="3" transform="rotate(60 14 14)" />
+            <rect x="11" y="6.2" width="6" height="9.6" rx="3" transform="rotate(120 14 14)" />
+            <rect x="11" y="6.2" width="6" height="9.6" rx="3" transform="rotate(180 14 14)" />
+            <rect x="11" y="6.2" width="6" height="9.6" rx="3" transform="rotate(240 14 14)" />
+            <rect x="11" y="6.2" width="6" height="9.6" rx="3" transform="rotate(300 14 14)" />
+          </g>
+          <circle cx="21.5" cy="6.8" r="2.6" fill="#10B981" stroke="#12141A" strokeWidth="1.1" />
+        </>
+      )}
+
+      {/* 3. xAI Grok / Grok Bot — Pitch-black squircle with Grok eclipse ring & sharp diagonal slash */}
+      {brand === "grok" && (
+        <>
+          <rect width="28" height="28" rx="7" fill="#0A0B0E" />
+          <rect x="0.5" y="0.5" width="27" height="27" rx="6.5" stroke="rgba(255,255,255,0.18)" />
+          <circle cx="13.8" cy="14.2" r="6.1" stroke="#FFFFFF" strokeWidth="2.15" />
+          <path d="M7.2 21.2L21.2 6.8" stroke="#FFFFFF" strokeWidth="2.35" strokeLinecap="round" />
+        </>
+      )}
+
+      {/* 4. Meta Muse — Electric Meta-blue to violet gradient squircle with continuous Muse infinity ribbon & spark */}
+      {brand === "muse" && (
+        <>
+          <defs>
+            <linearGradient id={`muse-${uid}`} x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#0064E0" />
+              <stop offset="55%" stopColor="#4F46E5" />
+              <stop offset="100%" stopColor="#9333EA" />
+            </linearGradient>
+          </defs>
+          <rect width="28" height="28" rx="7" fill={`url(#muse-${uid})`} />
+          <path
+            d="M9.4 17.6C7.1 17.6 5.6 16 5.6 14C5.6 11.9 7.2 10.4 9.3 10.4C11.5 10.4 12.8 12.2 14 14C15.2 15.8 16.5 17.6 18.7 17.6C20.8 17.6 22.4 16.1 22.4 14C22.4 12 20.9 10.4 18.6 10.4C16.5 10.4 15.2 12.2 14 14C12.8 15.8 11.5 17.6 9.4 17.6Z"
+            stroke="#FFFFFF"
+            strokeWidth="2.25"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="21.2" cy="7.2" r="1.6" fill="#E9D5FF" />
+        </>
+      )}
+
+      {/* 5. Anthropic Claude — Terracotta squircle with 12-ray organic starburst */}
       {brand === "claude" && (
         <>
           <rect width="28" height="28" rx="7" fill="#D97757" />

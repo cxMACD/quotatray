@@ -1,0 +1,169 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { Config, ProviderSnapshot } from "./types";
+import { BrandIcon } from "./BrandIcon";
+import { localizeBackendText, resolveLang } from "./i18n";
+
+export interface CatalogItem {
+  id: string;
+  zh: string;
+  en: string;
+  group: "cycle" | "credits";
+  isWebLogin?: boolean;
+}
+
+export const APP_CATALOG: CatalogItem[] = [
+  // Group 1: Time-Window Resetting Quotas (5h / 2h / Weekly / Monthly reset %)
+  { id: "antigravity", zh: "Antigravity (反重力)", en: "Antigravity", group: "cycle" },
+  { id: "chatgpt-web", zh: "ChatGPT & Dots (网页)", en: "ChatGPT & Dots (Web)", group: "cycle", isWebLogin: true },
+  { id: "grok-web", zh: "Grok / Grok Bot (网页)", en: "Grok / Grok Bot (Web)", group: "cycle", isWebLogin: true },
+  { id: "muse-web", zh: "Meta Muse (muse.ai)", en: "Meta Muse (muse.ai)", group: "cycle", isWebLogin: true },
+  { id: "claude", zh: "Claude Code", en: "Claude Code", group: "cycle" },
+  { id: "codex", zh: "OpenAI Codex", en: "OpenAI Codex", group: "cycle" },
+  { id: "kimi-code", zh: "Kimi Code", en: "Kimi Code", group: "cycle" },
+  { id: "copilot", zh: "GitHub Copilot", en: "GitHub Copilot", group: "cycle" },
+  { id: "gemini", zh: "Gemini CLI", en: "Gemini CLI", group: "cycle" },
+
+  // Group 2: Credits / Points / On-Demand Balances (Remaining credits only, NO % bar)
+  { id: "qoder", zh: "Qoder / Qoder CN", en: "Qoder / Qoder CN", group: "credits" },
+  { id: "trae", zh: "Trae / Trae CN", en: "Trae / Trae CN", group: "credits" },
+  { id: "codebuddy", zh: "WorkBuddy / CodeBuddy", en: "WorkBuddy / CodeBuddy", group: "credits" },
+  { id: "zcode", zh: "智谱 ZCode", en: "Zhipu ZCode", group: "credits" },
+  { id: "cursor", zh: "Cursor", en: "Cursor", group: "credits" },
+];
+
+export function AppPicker({
+  config,
+  snaps,
+  demo,
+  onToggleApp,
+  onOpenSettings,
+  onDone,
+}: {
+  config: Config;
+  snaps: ProviderSnapshot[];
+  demo: boolean;
+  onToggleApp: (id: string) => void;
+  onOpenSettings: () => void;
+  onDone: () => void;
+}) {
+  const lang = resolveLang(config.lang);
+  const isEn = lang === "en";
+  const enabledSet = new Set(config.enabledApps ?? ["antigravity"]);
+
+  const cycleApps = APP_CATALOG.filter((a) => a.group === "cycle");
+  const creditApps = APP_CATALOG.filter((a) => a.group === "credits");
+
+  // Also include any custom Coding Plan / API Balance accounts added by the user
+  const customApps = snaps.filter((s) => s.id.startsWith("account:"));
+
+  const openWebAuth = (e: React.MouseEvent, providerId: string) => {
+    e.stopPropagation();
+    if (!enabledSet.has(providerId)) {
+      onToggleApp(providerId);
+    }
+    if (!demo) {
+      invoke("open_web_login", { providerId }).catch(() => {});
+    }
+  };
+
+  return (
+    <div className="drawer">
+      <div className="drawer-scroll">
+        <div className="picker-banner">
+          {isEn
+            ? "Whitelist Mode: Check the apps you want to monitor. Only checked apps appear in the panel & dock bar (unchecked apps leave 0 empty space)."
+            : "白名单自选模式：点选你要监控的应用，主面板与顶部标签栏就只显示哪几个（取消勾选即彻底移除，绝不留空）。"}
+        </div>
+
+        <section className="s-group">
+          <div className="s-title">
+            {isEn
+              ? "Time-Reset Quotas (5h / Weekly Reset %)"
+              : "周期重置额度（周 / 5h 重置进度条）"}
+          </div>
+          <div className="app-chip-grid">
+            {cycleApps.map((app) => {
+              const checked = enabledSet.has(app.id);
+              return (
+                <div key={app.id} className={`app-pick-wrap ${checked ? "selected" : "unselected"}`}>
+                  <button
+                    type="button"
+                    className={`app-pick-chip ${checked ? "selected" : "unselected"}`}
+                    onClick={() => onToggleApp(app.id)}
+                    aria-pressed={checked}
+                  >
+                    <BrandIcon id={app.id} name={app.zh} size={19} />
+                    <span className="app-pick-name">{isEn ? app.en : app.zh}</span>
+                    <span className="app-pick-mark">{checked ? "✓" : ""}</span>
+                  </button>
+                  {app.isWebLogin && checked && (
+                    <button
+                      type="button"
+                      className="web-auth-mini"
+                      onClick={(e) => openWebAuth(e, app.id)}
+                      title={isEn ? "Open official login window to sync quota" : "打开内置网页窗口登录并同步额度"}
+                    >
+                      {isEn ? "Login ↗" : "登录同步 ↗"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="s-group">
+          <div className="s-title">
+            {isEn
+              ? "Credits & Balances (Shows Remaining Points Only)"
+              : "积分类与余额（仅显示剩余多少积分，不显示百分比条）"}
+          </div>
+          <div className="app-chip-grid">
+            {creditApps.map((app) => {
+              const checked = enabledSet.has(app.id);
+              return (
+                <button
+                  key={app.id}
+                  type="button"
+                  className={`app-pick-chip ${checked ? "selected" : "unselected"}`}
+                  onClick={() => onToggleApp(app.id)}
+                  aria-pressed={checked}
+                >
+                  <BrandIcon id={app.id} name={app.zh} size={19} />
+                  <span className="app-pick-name">{isEn ? app.en : app.zh}</span>
+                  <span className="app-pick-mark">{checked ? "✓" : ""}</span>
+                </button>
+              );
+            })}
+
+            {customApps.map((s) => {
+              const checked = !config.disabled.includes(s.id);
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`app-pick-chip ${checked ? "selected" : "unselected"}`}
+                  onClick={() => onToggleApp(s.id)}
+                  aria-pressed={checked}
+                >
+                  <BrandIcon id={s.id} name={s.name} size={19} />
+                  <span className="app-pick-name">{localizeBackendText(s.name, lang)}</span>
+                  <span className="app-pick-mark">{checked ? "✓" : ""}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      <footer className="drawer-foot between">
+        <button type="button" className="btn-secondary" onClick={onOpenSettings}>
+          {isEn ? "+ Add Coding Plan / API Key" : "+ 添加 GLM / MiniMax / API Key"}
+        </button>
+        <button type="button" className="btn-primary" onClick={onDone}>
+          {isEn ? "Done" : "完成"}
+        </button>
+      </footer>
+    </div>
+  );
+}

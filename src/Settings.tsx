@@ -17,7 +17,8 @@ export const DEFAULT_CONFIG: Config = {
   capsuleOrientation: "horizontal",
   capsuleGhost: true,
   hotkey: "Alt+Q",
-  autoDiscover: true,
+  enabledApps: ["antigravity"],
+  autoDiscover: false,
   disabled: [],
   capsuleHidden: [],
   cursorToken: null,
@@ -31,12 +32,15 @@ export const DEFAULT_CONFIG: Config = {
 
 const BUILTIN_CHANNELS: readonly [string, string, string][] = [
   ["antigravity", "Antigravity (反重力)", "Antigravity"],
+  ["chatgpt-web", "ChatGPT & Dots (网页)", "ChatGPT & Dots (Web)"],
+  ["grok-web", "Grok / Grok Bot (网页)", "Grok / Grok Bot (Web)"],
+  ["muse-web", "Meta Muse (muse.ai)", "Meta Muse (muse.ai)"],
+  ["claude", "Claude Code", "Claude Code"],
+  ["codex", "OpenAI Codex", "OpenAI Codex"],
   ["trae", "Trae / Trae CN", "Trae / Trae CN"],
   ["qoder", "Qoder / Qoder CN", "Qoder / Qoder CN"],
   ["zcode", "智谱 ZCode", "Zhipu ZCode"],
   ["codebuddy", "WorkBuddy / CodeBuddy", "WorkBuddy / CodeBuddy"],
-  ["claude", "Claude Code", "Claude Code"],
-  ["codex", "OpenAI Codex", "OpenAI Codex"],
   ["cursor", "Cursor", "Cursor"],
   ["copilot", "GitHub Copilot", "GitHub Copilot"],
   ["gemini", "Gemini CLI", "Gemini CLI"],
@@ -87,6 +91,7 @@ export function Settings({
   const [cfg, setCfg] = useState<Config>({
     ...DEFAULT_CONFIG,
     ...(initial ?? {}),
+    enabledApps: initial?.enabledApps ?? DEFAULT_CONFIG.enabledApps,
     disabled: initial?.disabled ?? [],
     capsuleHidden: initial?.capsuleHidden ?? [],
   });
@@ -126,10 +131,24 @@ export function Settings({
   };
 
   const toggleChannel = (id: string) => {
-    const nextDisabled = cfg.disabled.includes(id)
-      ? cfg.disabled.filter((d) => d !== id)
-      : [...cfg.disabled, id];
-    const next = { ...cfg, disabled: nextDisabled };
+    if (id.startsWith("account:")) {
+      const nextDisabled = cfg.disabled.includes(id)
+        ? cfg.disabled.filter((d) => d !== id)
+        : [...cfg.disabled, id];
+      const next = { ...cfg, disabled: nextDisabled };
+      setCfg(next);
+      onConfigPreview?.(next);
+      return;
+    }
+    const cur = cfg.enabledApps ?? [];
+    const nextEnabled = cur.includes(id)
+      ? cur.filter((x) => x !== id)
+      : [...cur, id];
+    const next = {
+      ...cfg,
+      enabledApps: nextEnabled,
+      disabled: cfg.disabled.filter((d) => d !== id),
+    };
     setCfg(next);
     onConfigPreview?.(next);
   };
@@ -176,8 +195,14 @@ export function Settings({
   }, [allSnaps, lang, isEn]);
 
   const dockCandidateApps = useMemo(
-    () => allSelectableApps.filter((a) => a.isOk && !cfg.disabled.includes(a.id)),
-    [allSelectableApps, cfg.disabled],
+    () =>
+      allSelectableApps.filter(
+        (a) =>
+          a.isOk &&
+          !cfg.disabled.includes(a.id) &&
+          (a.id.startsWith("account:") || (cfg.enabledApps ?? []).includes(a.id)),
+      ),
+    [allSelectableApps, cfg.disabled, cfg.enabledApps],
   );
 
   const selectAllDockApps = () => {
@@ -649,7 +674,9 @@ export function Settings({
             </div>
             <div className="app-chip-grid">
               {allSelectableApps.map((app) => {
-                const enabled = !cfg.disabled.includes(app.id);
+                const enabled = app.id.startsWith("account:")
+                  ? !cfg.disabled.includes(app.id)
+                  : (cfg.enabledApps ?? []).includes(app.id) && !cfg.disabled.includes(app.id);
                 return (
                   <button
                     key={app.id}

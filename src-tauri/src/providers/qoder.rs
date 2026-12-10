@@ -84,10 +84,8 @@ pub fn parse_credits(body: &Value) -> Fetched {
     {
         let rem = (t - u).max(0.0);
         windows.push(
-            QuotaWindow::percent("credits", "Big Model Credits", u / t * 100.0)
-                .resets(resets)
-                .window(Some(30 * 86400))
-                .with_detail(Some(format!("剩余 {rem:.0} / {t:.0}"))),
+            QuotaWindow::credits("credits", "剩余积分", format!("{rem:.0} 积分"))
+                .resets(resets),
         );
     }
 
@@ -105,11 +103,10 @@ pub fn parse_credits(body: &Value) -> Fetched {
             }
             let label = p["name"].as_str().unwrap_or("资源包");
             let exp = extract_time_ms(p, &["expiresAt", "expireAt", "resetAt"]);
+            let rem = (t - u).max(0.0);
             windows.push(
-                QuotaWindow::percent(&format!("pkg_{i}"), label, u / t * 100.0)
-                    .resets(exp)
-                    .window(Some(30 * 86400))
-                    .with_detail(Some(format!("剩余 {:.0} / {t:.0}", (t - u).max(0.0)))),
+                QuotaWindow::credits(&format!("pkg_{i}"), label, format!("{rem:.0} 积分"))
+                    .resets(exp),
             );
         }
     }
@@ -165,8 +162,9 @@ mod tests {
         let f = parse_credits(&body);
         assert_eq!(f.plan.as_deref(), Some("Pro"));
         assert_eq!(f.windows.len(), 2);
-        assert_eq!(f.windows[0].used_percent, Some(20.0));
-        assert_eq!(f.windows[0].detail.as_deref(), Some("剩余 1600 / 2000"));
-        assert_eq!(f.windows[1].used_percent, Some(10.0));
+        assert_eq!(f.windows[0].used_percent, None);
+        assert_eq!(f.windows[0].detail.as_deref(), Some("1600 积分"));
+        assert_eq!(f.windows[1].used_percent, None);
+        assert_eq!(f.windows[1].detail.as_deref(), Some("450 积分"));
     }
 }

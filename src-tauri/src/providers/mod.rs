@@ -9,6 +9,7 @@ pub mod gateways;
 pub mod gemini;
 pub mod qoder;
 pub mod trae;
+pub mod web_agents;
 pub mod zcode_buddy;
 
 use crate::cache::StabilityCache;
@@ -82,7 +83,9 @@ pub async fn fetch_all(
     cache: &mut StabilityCache,
     force_manual: bool,
 ) -> Vec<ProviderSnapshot> {
-    let enabled = |id: &str| !cfg.disabled.iter().any(|d| d == id);
+    let enabled_set: std::collections::HashSet<&str> =
+        cfg.enabled_apps.iter().map(String::as_str).collect();
+    let enabled = |id: &str| enabled_set.contains(id) && !cfg.disabled.iter().any(|d| d == id);
     let now = now_ms();
 
     macro_rules! run_slot {
@@ -115,8 +118,26 @@ pub async fn fetch_all(
     let cb_tok = cfg.codebuddy_token.as_deref();
 
     let builtin_fut = async {
-        let (p_ag, p_claude, p_codex, p_trae, p_qoder, p_zcode, p_cb, p_cursor, p_copilot, p_gemini, p_kimi) = tokio::join!(
+        let (
+            p_ag,
+            p_chatgpt,
+            p_grok,
+            p_muse,
+            p_claude,
+            p_codex,
+            p_trae,
+            p_qoder,
+            p_zcode,
+            p_cb,
+            p_cursor,
+            p_copilot,
+            p_gemini,
+            p_kimi,
+        ) = tokio::join!(
             run_slot!("antigravity", "Antigravity", "ide", antigravity::fetch(ctx)),
+            run_slot!("chatgpt-web", "ChatGPT & Dots", "web", web_agents::fetch_chatgpt_web(ctx)),
+            run_slot!("grok-web", "Grok / Grok Bot", "web", web_agents::fetch_grok_web()),
+            run_slot!("muse-web", "Meta Muse", "web", web_agents::fetch_muse_web()),
             run_slot!("claude", "Claude Code", "cli", claude::fetch(ctx)),
             run_slot!("codex", "Codex", "cli", codex::fetch(ctx)),
             run_slot!("trae", "Trae", "ide", trae::fetch(ctx, trae_tok, trae_reg)),
@@ -129,34 +150,48 @@ pub async fn fetch_all(
             run_slot!("kimi-code", "Kimi Code", "codingPlan", coding_plans::fetch_kimi_code(ctx, None)),
         );
         [
-            p_ag, p_claude, p_codex, p_trae, p_qoder, p_zcode, p_cb, p_cursor, p_copilot, p_gemini, p_kimi,
+            p_ag, p_chatgpt, p_grok, p_muse, p_claude, p_codex, p_trae, p_qoder, p_zcode, p_cb,
+            p_cursor, p_copilot, p_gemini, p_kimi,
         ]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
     };
 
-    let custom_fut = futures::future::join_all(cfg.accounts.iter().enumerate().map(|(i, acc)| {
-        let id = format!("account:{i}");
-        let name = acc
-            .name
-            .clone()
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| balances::default_name(&acc.kind));
-        let cat = balances::category_for(&acc.kind);
-        let cooled = cache.check_cooldown(&id, force_manual, now);
-        async move {
-            if let Some(c) = cooled {
-                return (c, None, true);
-            }
-            let (s, rl) = guarded(&id, &name, cat, balances::fetch(ctx, acc)).await;
-            (s, rl, false)
-        }
-    }));
+    let custom_fut = futures::future::join_all(
+        cfg.accounts
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                let id = format!("account:{i}");
+                !cfg.disabled.iter().any(|d| d == &id)
+            })
+            .map(|(i, acc)| {
+                let id = format!("account:{i}");
+                let name = acc
+                    .name
+                    .clone()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| balances::default_name(&acc.kind));
+                let cat = balances::category_for(&acc.kind);
+                let cooled = cache.check_cooldown(&id, force_manual, now);
+                async move {
+                    if let Some(c) = cooled {
+                        return (c, None, true);
+                    }
+                    let (s, rl) = guarded(&id, &name, cat, balances::fetch(ctx, acc)).await;
+                    (s, rl, false)
+                }
+            }),
+    );
 
     let discover_fut = async {
         if cfg.auto_discover {
-            gateways::fetch_discovered_cc_switch(ctx, cache, force_manual, now).await
+            gateways::fetch_discovered_cc_switch(ctx, cache, force_manual, now)
+                .await
+                .into_iter()
+                .filter(|(s, _, _)| enabled(&s.id))
+                .collect::<Vec<_>>()
         } else {
             vec![]
         }
@@ -194,8 +229,12 @@ pub async fn fetch_local_fast(
     cfg: &Config,
     cache: &mut StabilityCache,
 ) -> Vec<ProviderSnapshot> {
-    use std::collections::HashMap;
-    let enabled = |id: &str| !cfg.disabled.iter().any(|d| d == id);
+    use std::collections::{HashMap, HashSet};
+    let enabled_set: HashSet<&str> = cfg.enabled_apps.iter().map(String::as_str).collect();
+    let enabled = |id: &str| {
+        (id.starts_with("account:") || enabled_set.contains(id))
+            && !cfg.disabled.iter().any(|d| d == id)
+    };
     let mut map: HashMap<String, ProviderSnapshot> = cache
         .initial_snapshots()
         .into_iter()
@@ -218,6 +257,15 @@ pub async fn fetch_local_fast(
 
     if enabled("antigravity") {
         apply_local("antigravity", "Antigravity", "ide", antigravity::fetch(ctx).await);
+    }
+    if enabled("chatgpt-web") {
+        apply_local("chatgpt-web", "ChatGPT & Dots", "web", web_agents::fetch_chatgpt_web(ctx).await);
+    }
+    if enabled("grok-web") {
+        apply_local("grok-web", "Grok / Grok Bot", "web", web_agents::fetch_grok_web().await);
+    }
+    if enabled("muse-web") {
+        apply_local("muse-web", "Meta Muse", "web", web_agents::fetch_muse_web().await);
     }
     if enabled("claude")
         && let Some(f) = claude::fetch_local_only()
@@ -253,6 +301,9 @@ pub async fn fetch_local_fast(
 
     let canonical_order = [
         "antigravity",
+        "chatgpt-web",
+        "grok-web",
+        "muse-web",
         "claude",
         "codex",
         "trae",

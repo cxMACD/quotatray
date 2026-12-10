@@ -3,6 +3,18 @@
 All notable changes to **QuotaTray** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-10
+
+### Added & Changed
+- **Explicit Whitelist App Picker (`+ 应用 / + Apps`)**:
+  - Replaced blacklist auto-discovery clutter with clean **Whitelist Mode** (`enabledApps` defaults to `["antigravity"]`), eliminating unchosen `127.0.0.1` local gateway ports and empty placeholder cards.
+  - Added 1-click `+ 应用` header button opening the visual App Picker, plus per-card `×` quick-hide button and zero-gap intrinsic dock shrinking.
+- **Web & Always-On Agent Quotas (`ChatGPT & Dots`, `Grok / Grok Bot`, `Meta Muse`)**:
+  - Added built-in authenticated WebView login & silent background session sync for **`chatgpt.com` (ChatGPT Web & OpenAI `dots` shared 5h/weekly pools)**, **`grok.com` (SuperGrok / Grok Bot weekly usage pool & rolling rate-limits)**, and **`muse.ai` (Meta Muse weekly token pool & bonus credits)** without exposing Tauri IPC to external pages.
+- **Strict Cycle-Reset Bar vs Credits-Only Display Law**:
+  - Time-window resetting pools (`5h` / `2h` / `weekly`) display percentage progress bars + Pace Tick + reset countdowns.
+  - Credits / Points / Balance platforms (`Qoder`, `Trae`, `WorkBuddy`, `OpenRouter`, `New-API`, prepaid/bonus credits) display **ONLY remaining points/credits (`1610 积分`)** with zero percentage bar on both cards and the desktop dock strip.
+
 ## [1.0.1] - 2026-12-10
 
 ### Added & Improved

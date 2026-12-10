@@ -189,13 +189,8 @@ pub fn parse_openrouter(body: &Value) -> Vec<QuotaWindow> {
     ) else {
         return vec![];
     };
-    let detail = Some(format!(
-        "剩余 {} / {}",
-        fmt_money("$", (total - used).max(0.0)),
-        fmt_money("$", total)
-    ));
-    let pct = if total > 0.0 { used / total * 100.0 } else { 100.0 };
-    vec![QuotaWindow::percent("credits", "Credits", pct).with_detail(detail)]
+    let rem = (total - used).max(0.0);
+    vec![QuotaWindow::credits("credits", "剩余 Credits", fmt_money("$", rem))]
 }
 
 pub fn parse_siliconflow(body: &Value) -> Vec<QuotaWindow> {
@@ -215,13 +210,11 @@ pub fn parse_newapi(sub: &Value, usage: &Value) -> Vec<QuotaWindow> {
             "无限令牌额度",
             format!("已用 {}", fmt_money("$", u)),
         )],
-        (Some(l), Some(u)) if l > 0.0 => vec![
-            QuotaWindow::percent("quota", "令牌额度", u / l * 100.0).with_detail(Some(format!(
-                "剩余 {} / {}",
-                fmt_money("$", (l - u).max(0.0)),
-                fmt_money("$", l)
-            ))),
-        ],
+        (Some(l), Some(u)) if l > 0.0 => vec![QuotaWindow::credits(
+            "quota",
+            "剩余额度",
+            fmt_money("$", (l - u).max(0.0)),
+        )],
         (Some(l), None) if l < 1_000_000.0 => {
             vec![QuotaWindow::balance("quota", "总额度", fmt_money("$", l))]
         }
@@ -248,7 +241,7 @@ mod tests {
         assert_eq!(sf[0].detail.as_deref(), Some("¥32.80"));
 
         let na = parse_newapi(&json!({"hard_limit_usd": 50}), &json!({"total_usage": 1250}));
-        assert_eq!(na[0].used_percent, Some(25.0));
-        assert_eq!(na[0].detail.as_deref(), Some("剩余 $37.50 / $50.00"));
+        assert_eq!(na[0].used_percent, None);
+        assert_eq!(na[0].detail.as_deref(), Some("$37.50"));
     }
 }

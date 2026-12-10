@@ -52,6 +52,14 @@ const EXACT_LABELS_EN: Record<string, string> = {
   "资源包": "Resource Pack",
   "无限": "Unlimited",
   "已重置": "Reset",
+  "剩余积分": "Credits Left",
+  "预付积分": "Prepaid Credits",
+  "剩余积分包": "Bonus Credits",
+  "剩余额度": "Balance Left",
+  "每周额度 (ChatGPT & Dots)": "Weekly (ChatGPT & Dots)",
+  "每周共享池 (Grok & Bot)": "Weekly Pool (Grok & Bot)",
+  "每周 Token 额度": "Weekly Tokens",
+  "深度推理 / Grok Bot": "Reasoning / Grok Bot",
 };
 
 /**
@@ -80,6 +88,10 @@ export function localizeBackendText(text: string | null | undefined, lang: Resol
   out = out.replace(/已登录 · 设置填 PAT 可查 Credits/g, "Signed in · Add PAT in Settings for Credits");
   out = out.replace(/已登录 · 当前账号未开通 Coding Plan/g, "Signed in · No active Coding Plan");
   out = out.replace(/已就绪 · 累计 (\d+) 个会话/g, "Ready · $1 local sessions");
+  out = out.replace(/^([\d.,]+[MBK]?)\s*积分$/, "$1 pts");
+  out = out.replace(/^余\s*(.+)$/, "$1 left");
+  out = out.replace(/^对话窗口\s*\(Grok\)\s*\((.+)\)$/, "Grok Chat ($1)");
+  out = out.replace(/^深度推理 \/ Grok Bot\s*\((.+)\)$/, "Grok Bot / Reasoning ($1)");
   out = out.replace(/已安装并就绪/g, "Installed & ready");
   out = out.replace(/已登录 ZCode/g, "Signed into ZCode");
   out = out.replace(/冷却保护中（(\d+)s 后重试）/g, "Cooldown ($1s until retry)");
