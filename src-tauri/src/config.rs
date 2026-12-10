@@ -144,8 +144,7 @@ pub fn load_from(path: &Path) -> Result<Config, String> {
     let mut had_plaintext_secret = false;
     let mut unseal_slot = |slot: &mut Option<String>| -> Result<(), String> {
         if let Some(raw) = slot.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            #[cfg(windows)]
-            if !raw.starts_with(dpapi::DPAPI_PREFIX) {
+            if dpapi::needs_migration(raw) {
                 had_plaintext_secret = true;
             }
             *slot = Some(dpapi::unseal(raw)?);

@@ -182,6 +182,18 @@ mod imp {
 
 pub use imp::{seal, unseal, vault_label};
 
+pub fn needs_migration(raw: &str) -> bool {
+    #[cfg(windows)]
+    {
+        !raw.starts_with(DPAPI_PREFIX)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = raw;
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
