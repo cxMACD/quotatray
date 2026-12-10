@@ -17,6 +17,8 @@ export const APP_CATALOG: CatalogItem[] = [
   { id: "chatgpt-web", zh: "ChatGPT & Dots (网页)", en: "ChatGPT & Dots (Web)", group: "cycle", isWebLogin: true },
   { id: "grok-web", zh: "Grok / Grok Bot (网页)", en: "Grok / Grok Bot (Web)", group: "cycle", isWebLogin: true },
   { id: "muse-web", zh: "Meta Muse (muse.ai)", en: "Meta Muse (muse.ai)", group: "cycle", isWebLogin: true },
+  { id: "aliyun-coding", zh: "阿里云百炼 Coding Plan", en: "Alibaba Bailian Coding Plan", group: "cycle", isWebLogin: true },
+  { id: "volcengine-coding", zh: "火山方舟 Coding Plan", en: "Volcengine Ark Coding Plan", group: "cycle", isWebLogin: true },
   { id: "claude", zh: "Claude Code", en: "Claude Code", group: "cycle" },
   { id: "codex", zh: "OpenAI Codex", en: "OpenAI Codex", group: "cycle" },
   { id: "kimi-code", zh: "Kimi Code", en: "Kimi Code", group: "cycle" },
@@ -103,9 +105,9 @@ export function AppPicker({
                       type="button"
                       className="web-auth-mini"
                       onClick={(e) => openWebAuth(e, app.id)}
-                      title={isEn ? "Open official login window to sync quota" : "打开内置网页窗口登录并同步额度"}
+                      title={isEn ? "Open in Turbo Browser to sync quota" : "拉起本机 Turbo 浏览器登录并同步额度"}
                     >
-                      {isEn ? "Login ↗" : "登录同步 ↗"}
+                      {isEn ? "Turbo ↗" : "用 Turbo 同步 ↗"}
                     </button>
                   )}
                 </div>
@@ -159,9 +161,25 @@ export function AppPicker({
       </div>
 
       <footer className="drawer-foot between">
-        <button type="button" className="btn-secondary" onClick={onOpenSettings}>
-          {isEn ? "+ Add Coding Plan / API Key" : "+ 添加 GLM / MiniMax / API Key"}
-        </button>
+        <div style={{ display: "flex", gap: 6 }}>
+          <button type="button" className="btn-secondary" onClick={onOpenSettings}>
+            {isEn ? "+ API Key / AK:SK" : "+ 密钥直连 (GLM/火山/API)"}
+          </button>
+          {!demo && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => invoke("open_turbo_extension_dir").catch(() => {})}
+              title={
+                isEn
+                  ? "Open Turbo Browser extensions & unpacked sync plugin folder"
+                  : "打开 Turbo 浏览器扩展页与本地同步插件目录（拖入一次即可全自动后台同步）"
+              }
+            >
+              {isEn ? "Turbo Plugin" : "Turbo 同步插件"}
+            </button>
+          )}
+        </div>
         <button type="button" className="btn-primary" onClick={onDone}>
           {isEn ? "Done" : "完成"}
         </button>

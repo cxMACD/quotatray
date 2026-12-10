@@ -6,6 +6,7 @@ mod dpapi;
 mod model;
 mod providers;
 mod tray;
+mod turbo_browser;
 mod updater;
 
 use model::{ProviderSnapshot, ProviderStatus};
@@ -35,7 +36,7 @@ struct AppState {
     cache: Mutex<cache::StabilityCache>,
     alerts: Mutex<alerts::AlertTracker>,
     wake: Notify,
-    local_wake: Notify,
+    local_wake: Arc<Notify>,
     refreshing: Mutex<()>,
     pinned: AtomicBool,
     capsule_pos: std::sync::Mutex<Option<(i32, i32)>>,
@@ -59,12 +60,14 @@ async fn refresh_now(
 }
 
 #[tauri::command]
-fn get_config() -> Result<config::Config, String> {
-    config::load()
+async fn get_config() -> Result<config::Config, String> {
+    tauri::async_runtime::spawn_blocking(config::load)
+        .await
+        .map_err(|e| format!("读取配置任务异常: {e}"))?
 }
 
 #[tauri::command]
-fn save_config(
+async fn save_config(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     mut cfg: config::Config,
@@ -75,7 +78,10 @@ fn save_config(
         cfg.capsule_x = Some(cx);
         cfg.capsule_y = Some(cy);
     }
-    config::save(&cfg)?;
+    let to_save = cfg.clone();
+    tauri::async_runtime::spawn_blocking(move || config::save(&to_save))
+        .await
+        .map_err(|e| format!("保存配置任务异常: {e}"))??;
     state.pinned.store(cfg.pinned, Ordering::Relaxed);
     sync_capsule_window(&app, cfg.show_capsule, cfg.capsule_x, cfg.capsule_y);
     register_hotkey(&app, &cfg.hotkey);
@@ -86,14 +92,25 @@ fn save_config(
 }
 
 #[tauri::command]
-fn set_pinned(app: AppHandle, state: State<'_, Arc<AppState>>, pinned: bool) -> Result<(), String> {
+async fn set_pinned(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    pinned: bool,
+) -> Result<(), String> {
     state.pinned.store(pinned, Ordering::Relaxed);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.set_always_on_top(true);
     }
-    if let Ok(mut cfg) = config::load() {
+    let updated = tauri::async_runtime::spawn_blocking(move || -> Option<config::Config> {
+        let mut cfg = config::load().ok()?;
         cfg.pinned = pinned;
         let _ = config::save(&cfg);
+        Some(cfg)
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(cfg) = updated {
         let _ = app.emit("config-updated", &cfg);
     }
     Ok(())
@@ -113,13 +130,13 @@ fn hide_popover(app: AppHandle, state: State<'_, Arc<AppState>>) {
 }
 
 #[tauri::command]
-fn get_autostart(app: AppHandle) -> bool {
+async fn get_autostart(app: AppHandle) -> bool {
     use tauri_plugin_autostart::ManagerExt;
     app.autolaunch().is_enabled().unwrap_or(false)
 }
 
 #[tauri::command]
-fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+async fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
     use tauri_plugin_autostart::ManagerExt;
     let mgr = app.autolaunch();
     if enabled {
@@ -171,8 +188,10 @@ fn resize_capsule(app: AppHandle, state: State<'_, Arc<AppState>>, width: f64, h
 }
 
 #[tauri::command]
-fn get_local_app_icons() -> std::collections::HashMap<String, String> {
-    app_icons::get_cached_icons()
+async fn get_local_app_icons() -> std::collections::HashMap<String, String> {
+    tauri::async_runtime::spawn_blocking(app_icons::get_cached_icons)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -193,121 +212,24 @@ async fn install_update(
     updater::download_and_apply_update(&app, &state.ctx.http).await
 }
 
+/// Opens the target platform's login/usage page directly in the user's installed **Turbo Browser**
+/// (`turbo.exe`) off the UI thread — NEVER creates a Tauri `WebviewWindow` automated browser!
 #[tauri::command]
-fn open_web_login(
-    app: AppHandle,
-    state: State<'_, Arc<AppState>>,
-    provider_id: String,
-) -> Result<(), String> {
-    let Some((title, target_url)) = providers::web_agents::login_url_for(&provider_id) else {
+async fn open_web_login(provider_id: String) -> Result<String, String> {
+    let Some((_title, target_url)) = providers::web_agents::login_url_for(&provider_id) else {
         return Err(format!("不支持的网页平台: {provider_id}"));
     };
-    let label = format!("web-login-{provider_id}");
-    if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return Ok(());
-    }
-
-    let url: tauri::Url = target_url.parse().map_err(|e| format!("URL 解析失败: {e}"))?;
-    let script = providers::web_agents::probe_script_for(&provider_id);
-    let app_for_title = app.clone();
-    let st_for_title = state.inner().clone();
-
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
-        .title(title)
-        .inner_size(980.0, 720.0)
-        .resizable(true)
-        .decorations(true)
-        .initialization_script(&script)
-        .on_document_title_changed(move |win, new_title| {
-            if let Some(rest) = new_title.strip_prefix(providers::web_agents::TITLE_PREFIX)
-                && let Some((pid, raw_json)) = rest.split_once(':')
-                && let Ok(val) = serde_json::from_str::<serde_json::Value>(raw_json)
-                && let Some(entry) =
-                    providers::web_agents::parse_incoming_web_payload(pid, &val, model::now_ms())
-            {
-                let _ = providers::web_agents::save_stored_entry(pid, entry);
-                let _ = win.eval(
-                    r#"if(!document.getElementById('__qt_toast')){const d=document.createElement('div');d.id='__qt_toast';d.textContent='✓ QuotaTray 已同步最新额度，可随时关闭此窗口';d.style.cssText='position:fixed;top:14px;right:14px;z-index:2147483647;background:#10b981;color:#fff;padding:8px 14px;border-radius:999px;font:600 13px system-ui;box-shadow:0 8px 24px rgba(0,0,0,0.28);pointer-events:none;';document.body.appendChild(d);setTimeout(()=>d.remove(),5000);}"#,
-                );
-                st_for_title.local_wake.notify_one();
-                let _ = &app_for_title;
-            }
-        })
-        .build()
-        .map_err(|e| format!("打开网页登录窗口失败: {e}"))?;
-    Ok(())
+    let url = target_url.to_string();
+    tauri::async_runtime::spawn_blocking(move || turbo_browser::open_url_in_turbo(&url))
+        .await
+        .map_err(|e| format!("启动 Turbo 浏览器异常: {e}"))?
 }
 
-/// Periodically refreshes already-authenticated web providers (`chatgpt-web`, `grok-web`, `muse-web`)
-/// silently in a hidden ephemeral WebView using persisted cookies, then closes the window immediately.
-fn trigger_silent_web_probes(app: &AppHandle, state: &Arc<AppState>, cfg: &config::Config) {
-    let stored = providers::web_agents::load_all_stored();
-    let max_age_ms = (cfg.poll_minutes.max(2) as i64) * 60_000;
-    let now = model::now_ms();
-
-    for pid in ["chatgpt-web", "grok-web", "muse-web"] {
-        if !cfg.enabled_apps.iter().any(|e| e == pid) {
-            continue;
-        }
-        let Some(prev) = stored.get(pid) else {
-            // Not logged in yet -> wait for user to click "Sign in" button
-            continue;
-        };
-        if now - prev.saved_at_ms < max_age_ms {
-            continue;
-        }
-        let bg_label = format!("web-bg-{pid}");
-        if app.get_webview_window(&bg_label).is_some()
-            || app.get_webview_window(&format!("web-login-{pid}")).is_some()
-        {
-            continue;
-        }
-        let Some((_, target_url)) = providers::web_agents::login_url_for(pid) else {
-            continue;
-        };
-        let Ok(url) = target_url.parse::<tauri::Url>() else {
-            continue;
-        };
-        let script = providers::web_agents::probe_script_for(pid);
-        let st = state.clone();
-        let bg_label_close = bg_label.clone();
-        let app_close = app.clone();
-
-        if WebviewWindowBuilder::new(app, &bg_label, WebviewUrl::External(url))
-            .title("QuotaTray Sync")
-            .inner_size(800.0, 600.0)
-            .visible(false)
-            .skip_taskbar(true)
-            .initialization_script(&script)
-            .on_document_title_changed(move |win, new_title| {
-                if let Some(rest) = new_title.strip_prefix(providers::web_agents::TITLE_PREFIX)
-                    && let Some((got_pid, raw_json)) = rest.split_once(':')
-                    && let Ok(val) = serde_json::from_str::<serde_json::Value>(raw_json)
-                    && let Some(entry) = providers::web_agents::parse_incoming_web_payload(
-                        got_pid,
-                        &val,
-                        model::now_ms(),
-                    )
-                {
-                    let _ = providers::web_agents::save_stored_entry(got_pid, entry);
-                    st.local_wake.notify_one();
-                    let _ = win.close();
-                }
-            })
-            .build()
-            .is_ok()
-        {
-            // Hard 8s self-destruct timer so hidden background webview never lingers in RAM!
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(8)).await;
-                if let Some(w) = app_close.get_webview_window(&bg_label_close) {
-                    let _ = w.close();
-                }
-            });
-        }
-    }
+#[tauri::command]
+async fn open_turbo_extension_dir() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(turbo_browser::open_turbo_extension_setup)
+        .await
+        .map_err(|e| format!("打开 Turbo 扩展目录异常: {e}"))?
 }
 
 async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
@@ -321,7 +243,6 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
         let mut cache_guard = state.cache.lock().await;
         providers::fetch_all(&state.ctx, &cfg, &mut cache_guard, force_manual).await
     };
-    trigger_silent_web_probes(app, state, &cfg);
 
     if let Some(message) = cfg_err {
         snaps.insert(
@@ -803,9 +724,9 @@ pub fn run() {
         ctx: providers::Ctx::new(),
         snaps: Mutex::new(initial_snaps),
         cache: Mutex::new(disk_cache),
-        alerts: Mutex::new(alerts::AlertTracker::default()),
+        alerts: Mutex::new(alerts::AlertTracker::load_from_disk()),
         wake: Notify::new(),
-        local_wake: Notify::new(),
+        local_wake: Arc::new(Notify::new()),
         refreshing: Mutex::new(()),
         pinned: AtomicBool::new(initial_cfg.pinned),
         capsule_pos: std::sync::Mutex::new(initial_cap_pos),
@@ -847,7 +768,8 @@ pub fn run() {
             config_path,
             check_update,
             install_update,
-            open_web_login
+            open_web_login,
+            open_turbo_extension_dir
         ])
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
@@ -897,6 +819,12 @@ pub fn run() {
             );
 
             show_popover(app.handle(), &state, None);
+
+            // Pre-warm local OS app icons off the UI thread & start the Turbo Browser loopback bridge
+            std::thread::spawn(|| {
+                let _ = app_icons::get_cached_icons();
+            });
+            turbo_browser::start_loopback_bridge(state.local_wake.clone());
 
             let home = state.ctx.home.clone();
             tauri::async_runtime::spawn(watch_local_quota_files(home, state.clone()));

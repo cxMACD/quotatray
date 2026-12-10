@@ -14,6 +14,8 @@ export type BrandKey =
   | "glm"
   | "kimi"
   | "minimax"
+  | "aliyun"
+  | "volcengine"
   | "codebuddy"
   | "cursor"
   | "copilot"
@@ -34,6 +36,8 @@ export function resolveBrandKey(id: string, name: string): BrandKey {
   if (s.includes("trae")) return "trae";
   if (s.includes("qoder")) return "qoder";
   if (s.includes("zcode")) return "zcode";
+  if (s.includes("aliyun") || s.includes("阿里云") || s.includes("百炼") || s.includes("bailian")) return "aliyun";
+  if (s.includes("volc") || s.includes("火山") || s.includes("方舟") || s.includes("ark")) return "volcengine";
   if (s.includes("glm") || s.includes("智谱") || s.includes("bigmodel")) return "glm";
   if (s.includes("kimi") || s.includes("moonshot")) return "kimi";
   if (s.includes("minimax")) return "minimax";
@@ -452,7 +456,42 @@ export function BrandIcon({
         </>
       )}
 
-      {/* 17. API Relay / cc-switch — Amber gradient squircle with crisp gateway lightning bolt */}
+      {/* 17. Alibaba Cloud Bailian (阿里云百炼) — Official Alibaba orange squircle with interlocking cloud bracket loop */}
+      {brand === "aliyun" && (
+        <>
+          <defs>
+            <linearGradient id={`ali-${uid}`} x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FF7A18" />
+              <stop offset="100%" stopColor="#FF5500" />
+            </linearGradient>
+          </defs>
+          <rect width="28" height="28" rx="7" fill={`url(#ali-${uid})`} />
+          <path
+            d="M9.6 9.5H6.8C5.8 9.5 5.2 10.2 5.2 11.2V16.8C5.2 17.8 5.8 18.5 6.8 18.5H9.6M18.4 9.5H21.2C22.2 9.5 22.8 10.2 22.8 11.2V16.8C22.8 17.8 22.2 18.5 21.2 18.5H18.4M10.6 14H17.4"
+            stroke="#FFFFFF"
+            strokeWidth="2.15"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      )}
+
+      {/* 18. Volcengine Ark (火山方舟) — Deep tech-blue squircle with sharp geometric twin-peak volcano prism */}
+      {brand === "volcengine" && (
+        <>
+          <defs>
+            <linearGradient id={`vc-${uid}`} x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#1664FF" />
+              <stop offset="100%" stopColor="#0EA5E9" />
+            </linearGradient>
+          </defs>
+          <rect width="28" height="28" rx="7" fill={`url(#vc-${uid})`} />
+          <path d="M5.6 20.4L11.8 7.4L16.2 16.4L13.6 20.4H5.6Z" fill="#FFFFFF" />
+          <path d="M14.8 20.4L18.4 12.2L22.6 20.4H14.8Z" fill="rgba(255,255,255,0.78)" />
+        </>
+      )}
+
+      {/* 19. API Relay / cc-switch — Amber gradient squircle with crisp gateway lightning bolt */}
       {brand === "relay" && (
         <>
           <defs>

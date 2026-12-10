@@ -73,3 +73,37 @@ export function level(
   if (pct >= warn) return "warn";
   return "ok";
 }
+
+/**
+ * Picks the representative `{ usedPercent, label }` across a provider's quota windows.
+ * For multi-pool providers (`<Pool>:<window>`, e.g. Antigravity's independent `Gemini` vs `Claude & GPT`
+ * pools), an already-depleted sub-pool (`>= 99.5%`) yields to any remaining usable pool (`< 99.5%`)
+ * so the desktop bar reflects your real remaining usable quota instead of sticking at `0%`.
+ */
+export function representativeUsedPercent(
+  windows: readonly { id: string; label: string; usedPercent: number | null }[],
+): { usedPercent: number; label: string } | null {
+  const pools: { key: string; used: number; label: string }[] = [];
+  for (const w of windows) {
+    if (w.usedPercent == null || !Number.isFinite(w.usedPercent)) continue;
+    const colon = w.id.indexOf(":");
+    const key = colon > 0 ? w.id.slice(0, colon) : "_single";
+    const found = pools.find((p) => p.key === key);
+    if (found) {
+      if (w.usedPercent > found.used) {
+        found.used = w.usedPercent;
+        found.label = w.label;
+      }
+    } else {
+      pools.push({ key, used: w.usedPercent, label: w.label });
+    }
+  }
+  if (pools.length === 0) return null;
+  const usable = pools.filter((p) => p.used < 99.5);
+  const candidates = usable.length > 0 ? usable : pools;
+  let best = candidates[0];
+  for (const c of candidates) {
+    if (c.used > best.used) best = c;
+  }
+  return { usedPercent: best.used, label: best.label };
+}

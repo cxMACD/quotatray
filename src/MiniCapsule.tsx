@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { CapsuleOrientation, Config, DisplayMode, ProviderSnapshot } from "./types";
-import { level } from "./pace";
+import { level, representativeUsedPercent } from "./pace";
 import { BrandIcon } from "./BrandIcon";
 import { I18N, localizeBackendText, resolveLang, type ResolvedLang } from "./i18n";
 
@@ -53,24 +54,20 @@ function buildSlots(
     }
     if (s.status.kind !== "ok" || s.windows.length === 0) continue;
 
-    let tightestUsed: number | null = null;
-    for (const w of s.windows) {
-      if (w.usedPercent != null && (tightestUsed == null || w.usedPercent > tightestUsed)) {
-        tightestUsed = w.usedPercent;
-      }
-    }
-
+    const rep = representativeUsedPercent(s.windows);
     const localizedName = localizeBackendText(s.name, lang);
-    if (tightestUsed != null) {
+    if (rep != null) {
+      const tightestUsed = rep.usedPercent;
       const lv = level(tightestUsed, warn, critical);
       const shown =
         displayMode === "remaining"
           ? Math.max(0, Math.round(100 - tightestUsed))
           : Math.min(100, Math.round(tightestUsed));
+      const poolSub = localizeBackendText(rep.label, lang);
       slots.push({
         id: s.id,
         rawName: s.name,
-        name: localizedName,
+        name: s.windows.length > 2 ? `${localizedName} · ${poolSub}` : localizedName,
         badgeText: `${shown}%`,
         showBar: true,
         barPct: shown,
@@ -110,7 +107,7 @@ export function MiniCapsule({
   const [controlsHovered, setControlsHovered] = useState(false);
   const stripRef = useRef<HTMLDivElement | null>(null);
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
-  const dragOriginRef = useRef<{ x: number; y: number; started: boolean } | null>(null);
+  const dragOriginRef = useRef<{ x: number; y: number; pointerId: number; started: boolean } | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
   const lang = resolveLang(config.lang);
   const t = I18N[lang];
@@ -187,10 +184,14 @@ export function MiniCapsule({
     if (!inTauri) return;
     setHovered(false);
     setControlsHovered(false);
-    invoke("start_capsule_drag").catch(() => {});
+    getCurrentWindow()
+      .startDragging()
+      .catch(() => {
+        invoke("start_capsule_drag").catch(() => {});
+      });
   };
 
-  const handleStripMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleStripPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!inTauri || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     const interactive = target?.closest("button");
@@ -199,13 +200,19 @@ export function MiniCapsule({
       startNativeDrag();
       return;
     }
-    dragOriginRef.current = { x: e.screenX, y: e.screenY, started: false };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    dragOriginRef.current = { x: e.screenX, y: e.screenY, pointerId: e.pointerId, started: false };
   };
 
-  const handleStripMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleStripPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const orig = dragOriginRef.current;
     if (!orig || orig.started) return;
     if ((e.buttons & 1) === 0) {
+      try {
+        e.currentTarget.releasePointerCapture(orig.pointerId);
+      } catch {}
       dragOriginRef.current = null;
       return;
     }
@@ -214,12 +221,21 @@ export function MiniCapsule({
     if (dx * dx + dy * dy >= 16) {
       orig.started = true;
       suppressClickUntilRef.current = Date.now() + 450;
+      try {
+        e.currentTarget.releasePointerCapture(orig.pointerId);
+      } catch {}
       dragOriginRef.current = null;
       startNativeDrag();
     }
   };
 
-  const handleStripMouseUp = () => {
+  const handleStripPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const orig = dragOriginRef.current;
+    if (orig) {
+      try {
+        e.currentTarget.releasePointerCapture(orig.pointerId);
+      } catch {}
+    }
     dragOriginRef.current = null;
   };
 
@@ -276,9 +292,10 @@ export function MiniCapsule({
     <div
       ref={stripRef}
       className={`dock-strip ${isVertical ? "vertical" : "horizontal"} ${ghostDimmed ? "ghosted" : ""}`}
-      onMouseDown={handleStripMouseDown}
-      onMouseMove={handleStripMouseMove}
-      onMouseUp={handleStripMouseUp}
+      onPointerDown={handleStripPointerDown}
+      onPointerMove={handleStripPointerMove}
+      onPointerUp={handleStripPointerUp}
+      onPointerCancel={handleStripPointerUp}
       onClickCapture={handleClickCapture}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => {

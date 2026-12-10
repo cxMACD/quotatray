@@ -4,7 +4,13 @@ import { computeElapsedPercent, formatDuration, level, projectPace } from "./pac
 import { BrandIcon } from "./BrandIcon";
 import { I18N, localizeBackendText, type ResolvedLang } from "./i18n";
 
-const WEB_LOGIN_IDS = new Set(["chatgpt-web", "grok-web", "muse-web"]);
+const WEB_LOGIN_IDS = new Set([
+  "chatgpt-web",
+  "grok-web",
+  "muse-web",
+  "aliyun-coding",
+  "volcengine-coding",
+]);
 
 function formatPct(val: number): string {
   const clamped = Math.max(0, Math.min(100, val));
@@ -190,7 +196,7 @@ export function ProviderCard({
           <span>{localizeBackendText(snap.status.hint, lang)}</span>
           {isWebProvider && (
             <button type="button" className="btn-primary compact-btn" onClick={openWebLogin}>
-              {isEn ? "Sign in via Web ↗" : "登录网页同步 ↗"}
+              {isEn ? "Open in Turbo Browser ↗" : "用 Turbo 浏览器同步 ↗"}
             </button>
           )}
         </div>

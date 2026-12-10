@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
-import { computeElapsedPercent, formatDuration, level, projectPace } from "./pace";
+import { computeElapsedPercent, formatDuration, level, projectPace, representativeUsedPercent } from "./pace";
 import { localizeBackendText } from "./i18n";
 
 const H = 3600_000;
@@ -58,6 +58,16 @@ describe("helpers", () => {
     expect(level(79.9)).toBe("ok");
     expect(level(80)).toBe("warn");
     expect(level(95)).toBe("critical");
+  });
+
+  it("yields from an exhausted Antigravity sub-pool to the remaining usable Gemini pool", () => {
+    const rep = representativeUsedPercent([
+      { id: "Gemini:5h", label: "5h (Gemini)", usedPercent: 34.7 },
+      { id: "Gemini:weekly", label: "周限 (Gemini)", usedPercent: 69.4 },
+      { id: "Claude & GPT:5h", label: "5h (Claude & GPT)", usedPercent: 100 },
+      { id: "Claude & GPT:weekly", label: "周限 (Claude & GPT)", usedPercent: 100 },
+    ]);
+    expect(rep).toEqual({ usedPercent: 69.4, label: "周限 (Gemini)" });
   });
 
   it("property: bilingual formatDuration and localizeBackendText never emit NaN/undefined", () => {

@@ -133,6 +133,8 @@ pub async fn fetch_all(
             p_copilot,
             p_gemini,
             p_kimi,
+            p_aliyun,
+            p_volc,
         ) = tokio::join!(
             run_slot!("antigravity", "Antigravity", "ide", antigravity::fetch(ctx)),
             run_slot!("chatgpt-web", "ChatGPT & Dots", "web", web_agents::fetch_chatgpt_web(ctx)),
@@ -148,10 +150,12 @@ pub async fn fetch_all(
             run_slot!("copilot", "GitHub Copilot", "ide", copilot::fetch(ctx)),
             run_slot!("gemini", "Gemini CLI", "cli", gemini::fetch(ctx)),
             run_slot!("kimi-code", "Kimi Code", "codingPlan", coding_plans::fetch_kimi_code(ctx, None)),
+            run_slot!("aliyun-coding", "阿里云 Coding Plan", "codingPlan", coding_plans::fetch_aliyun_coding(ctx, None)),
+            run_slot!("volcengine-coding", "火山方舟 Coding Plan", "codingPlan", coding_plans::fetch_volcengine_coding(ctx, None)),
         );
         [
             p_ag, p_chatgpt, p_grok, p_muse, p_claude, p_codex, p_trae, p_qoder, p_zcode, p_cb,
-            p_cursor, p_copilot, p_gemini, p_kimi,
+            p_cursor, p_copilot, p_gemini, p_kimi, p_aliyun, p_volc,
         ]
         .into_iter()
         .flatten()
@@ -269,6 +273,16 @@ pub async fn fetch_local_fast(
     if enabled("muse-web") {
         apply_local("muse-web", "Meta Muse", "web", web_agents::fetch_muse_web().await);
     }
+    if enabled("aliyun-coding")
+        && let Some(f) = web_agents::read_cached_web_provider("aliyun-coding", now_ms())
+    {
+        apply_local("aliyun-coding", "阿里云 Coding Plan", "codingPlan", Ok(f));
+    }
+    if enabled("volcengine-coding")
+        && let Some(f) = web_agents::read_cached_web_provider("volcengine-coding", now_ms())
+    {
+        apply_local("volcengine-coding", "火山方舟 Coding Plan", "codingPlan", Ok(f));
+    }
     if enabled("claude")
         && let Some(f) = claude::fetch_local_only()
     {
@@ -316,6 +330,8 @@ pub async fn fetch_local_fast(
         "copilot",
         "gemini",
         "kimi-code",
+        "aliyun-coding",
+        "volcengine-coding",
     ];
     let mut ordered = Vec::with_capacity(map.len());
     for id in canonical_order {

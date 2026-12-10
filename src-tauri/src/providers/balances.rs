@@ -11,6 +11,8 @@ pub fn default_name(kind: &str) -> String {
         "glm" => "智谱 GLM Coding".into(),
         "minimax" => "MiniMax Coding".into(),
         "kimi-code" => "Kimi Code".into(),
+        "aliyun" | "aliyun-coding" => "阿里云百炼 Coding".into(),
+        "volcengine" | "volcengine-coding" => "火山方舟 Coding".into(),
         "deepseek" => "DeepSeek".into(),
         "moonshot" | "kimi" => "Moonshot 余额".into(),
         "openrouter" => "OpenRouter".into(),
@@ -22,7 +24,8 @@ pub fn default_name(kind: &str) -> String {
 
 pub fn category_for(kind: &str) -> &'static str {
     match kind {
-        "glm" | "minimax" | "kimi-code" => "codingPlan",
+        "glm" | "minimax" | "kimi-code" | "aliyun" | "aliyun-coding" | "volcengine"
+        | "volcengine-coding" => "codingPlan",
         _ => "balance",
     }
 }
@@ -30,6 +33,12 @@ pub fn category_for(kind: &str) -> &'static str {
 pub async fn fetch(ctx: &Ctx, acc: &CustomAccount) -> Result<Fetched, FetchError> {
     if acc.kind == "kimi-code" {
         return coding_plans::fetch_kimi_code(ctx, acc.resolve_key().as_deref()).await;
+    }
+    if acc.kind == "aliyun" || acc.kind == "aliyun-coding" {
+        return coding_plans::fetch_aliyun_coding(ctx, acc.resolve_key().as_deref()).await;
+    }
+    if acc.kind == "volcengine" || acc.kind == "volcengine-coding" {
+        return coding_plans::fetch_volcengine_coding(ctx, acc.resolve_key().as_deref()).await;
     }
     let key = acc.resolve_key().ok_or_else(|| {
         FetchError::NotConfigured("未填写 API Key（apiKey 或 apiKeyEnv）".into())

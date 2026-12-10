@@ -35,6 +35,8 @@ const BUILTIN_CHANNELS: readonly [string, string, string][] = [
   ["chatgpt-web", "ChatGPT & Dots (网页)", "ChatGPT & Dots (Web)"],
   ["grok-web", "Grok / Grok Bot (网页)", "Grok / Grok Bot (Web)"],
   ["muse-web", "Meta Muse (muse.ai)", "Meta Muse (muse.ai)"],
+  ["aliyun-coding", "阿里云百炼 Coding Plan", "Alibaba Bailian Coding Plan"],
+  ["volcengine-coding", "火山方舟 Coding Plan", "Volcengine Ark Coding Plan"],
   ["claude", "Claude Code", "Claude Code"],
   ["codex", "OpenAI Codex", "OpenAI Codex"],
   ["trae", "Trae / Trae CN", "Trae / Trae CN"],
@@ -48,6 +50,8 @@ const BUILTIN_CHANNELS: readonly [string, string, string][] = [
 ];
 
 const ACCOUNT_TYPES: { value: AccountType; zh: string; en: string; needsBase: boolean; placeholder?: string }[] = [
+  { value: "aliyun", zh: "阿里云百炼 Coding Plan", en: "Alibaba Bailian Coding Plan", needsBase: false },
+  { value: "volcengine", zh: "火山方舟 Coding Plan (填 AK:SK)", en: "Volcengine Ark Coding Plan (AK:SK)", needsBase: false },
   { value: "glm", zh: "智谱 GLM Coding Plan", en: "Zhipu GLM Coding Plan", needsBase: false },
   { value: "minimax", zh: "MiniMax Coding Plan", en: "MiniMax Coding Plan", needsBase: false },
   { value: "kimi-code", zh: "Kimi Code 编程套餐", en: "Kimi Code Plan", needsBase: false },

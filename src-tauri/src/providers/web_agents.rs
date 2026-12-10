@@ -19,8 +19,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-pub const TITLE_PREFIX: &str = "__QT_QUOTA__:";
-
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredWebQuota {
@@ -59,6 +57,14 @@ pub fn login_url_for(provider_id: &str) -> Option<(&'static str, &'static str)> 
         "chatgpt-web" => Some(("ChatGPT & Dots 登录同步", "https://chatgpt.com/#settings/usage")),
         "grok-web" => Some(("Grok / Grok Bot 登录同步", "https://grok.com/")),
         "muse-web" => Some(("Meta Muse 登录同步", "https://muse.ai/")),
+        "aliyun-coding" => Some((
+            "阿里云百炼 Coding Plan 控制台",
+            "https://bailian.console.aliyun.com/?tab=coding-plan",
+        )),
+        "volcengine-coding" => Some((
+            "火山方舟 Coding Plan 控制台",
+            "https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement?LLM=%7B%7D&advancedActiveKey=subscribe",
+        )),
         _ => None,
     }
 }
@@ -67,13 +73,12 @@ pub async fn fetch_chatgpt_web(ctx: &Ctx) -> Result<Fetched, FetchError> {
     if let Some(f) = read_cached_web_provider("chatgpt-web", now_ms()) {
         return Ok(f);
     }
-    // Zero-config fallback if local Codex ChatGPT OAuth session already has shared ChatGPT/Dots pool data
     if let Some(mut f) = codex::fetch_local_only(ctx) {
         f.source = "ChatGPT & Dots 本地会话共享池".into();
         return Ok(f);
     }
     Err(FetchError::NotConfigured(
-        "点击「登录网页同步」连接 chatgpt.com 获取 ChatGPT 与 Dots 周/5h 额度".into(),
+        "点击「用 Turbo 同步」在 Turbo 浏览器打开 chatgpt.com 同步周/5h 额度".into(),
     ))
 }
 
@@ -82,7 +87,7 @@ pub async fn fetch_grok_web() -> Result<Fetched, FetchError> {
         return Ok(f);
     }
     Err(FetchError::NotConfigured(
-        "点击「登录网页同步」连接 grok.com 获取 SuperGrok / Grok Bot 周池与窗口额度".into(),
+        "点击「用 Turbo 同步」在 Turbo 浏览器打开 grok.com 同步周池与窗口额度".into(),
     ))
 }
 
@@ -90,7 +95,6 @@ pub async fn fetch_muse_web() -> Result<Fetched, FetchError> {
     if let Some(f) = read_cached_web_provider("muse-web", now_ms()) {
         return Ok(f);
     }
-    // Optional local Muse config check (`~/.muse/quota.json` if Muse CLI/agent writes local state)
     if let Some(home) = dirs::home_dir() {
         let local_muse = home.join(".muse").join("quota.json");
         if local_muse.exists()
@@ -105,7 +109,7 @@ pub async fn fetch_muse_web() -> Result<Fetched, FetchError> {
         }
     }
     Err(FetchError::NotConfigured(
-        "点击「登录网页同步」连接 muse.ai 获取 Meta Muse 每周 Token 额度与积分".into(),
+        "点击「用 Turbo 同步」在 Turbo 浏览器打开 muse.ai 同步每周 Token 额度".into(),
     ))
 }
 
@@ -153,6 +157,18 @@ pub fn parse_incoming_web_payload(
         "chatgpt-web" => parse_chatgpt_payload(body, now),
         "grok-web" => parse_grok_payload(body, now),
         "muse-web" => parse_muse_payload(body, now),
+        "aliyun-coding" => parse_generic_web_windows(
+            body,
+            "百炼 Coding Plan",
+            "阿里云百炼 (Turbo 浏览器同步)",
+            now,
+        ),
+        "volcengine-coding" => parse_generic_web_windows(
+            body,
+            "方舟 Coding Plan",
+            "火山方舟 (Turbo 浏览器同步)",
+            now,
+        ),
         _ => None,
     }
 }
@@ -410,155 +426,6 @@ fn fmt_compact_tokens(n: f64) -> String {
         format!("{:.1}K", n / 1_000.0)
     } else {
         format!("{n:.0}")
-    }
-}
-
-/// Read-only same-origin probe script injected ONLY into the user-initiated web login/sync window.
-/// Communicates exclusively via `document.title = "__QT_QUOTA__:<provider>:<json>"` (zero Tauri IPC exposure).
-pub fn probe_script_for(provider_id: &str) -> String {
-    match provider_id {
-        "chatgpt-web" => r#"
-(function() {
-  if (window.__qtChatgptProbed) return;
-  window.__qtChatgptProbed = true;
-  function emit(obj) {
-    const prev = document.title;
-    document.title = "__QT_QUOTA__:chatgpt-web:" + JSON.stringify(obj);
-    setTimeout(() => { if (document.title.startsWith("__QT_QUOTA__:")) document.title = prev; }, 120);
-  }
-  async function probe() {
-    try {
-      const sResp = await fetch("/api/auth/session", { credentials: "include" });
-      if (!sResp.ok) return false;
-      const sess = await sResp.json();
-      const tok = sess && sess.accessToken;
-      if (!tok) return false;
-      const uResp = await fetch("/backend-api/wham/usage", {
-        headers: { "Authorization": "Bearer " + tok, "Accept": "application/json" },
-        credentials: "include"
-      });
-      if (uResp.ok) {
-        const usage = await uResp.json();
-        if (usage && (usage.rate_limit || usage.credits)) {
-          emit(usage);
-          return true;
-        }
-      }
-    } catch (_) {}
-    return false;
-  }
-  let tries = 0;
-  const iv = setInterval(async () => {
-    tries++;
-    if (await probe() || tries > 45) clearInterval(iv);
-  }, 2200);
-  setTimeout(probe, 900);
-})();
-"#
-        .to_string(),
-
-        "grok-web" => r#"
-(function() {
-  if (window.__qtGrokProbed) return;
-  window.__qtGrokProbed = true;
-  function emit(obj) {
-    const prev = document.title;
-    document.title = "__QT_QUOTA__:grok-web:" + JSON.stringify(obj);
-    setTimeout(() => { if (document.title.startsWith("__QT_QUOTA__:")) document.title = prev; }, 120);
-  }
-  async function askLimit(kind) {
-    try {
-      const r = await fetch("/rest/rate-limits", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ requestKind: kind, modelName: "grok-3" })
-      });
-      if (r.ok) return await r.json();
-    } catch (_) {}
-    return null;
-  }
-  async function probe() {
-    const [defLim, reaLim] = await Promise.all([askLimit("DEFAULT"), askLimit("REASONING")]);
-    if (defLim && typeof defLim.remainingQueries === "number") {
-      emit({ default: defLim, reasoning: reaLim });
-      return true;
-    }
-    // Fallback: scan visible weekly usage percentage on grok.com/dashboard or settings
-    const text = document.body ? document.body.innerText : "";
-    const m = text.match(/(\d{1,3}(?:\.\d+)?)\s*%\s*(?:used|remaining|剩余|已用)/i);
-    if (m) {
-      const val = parseFloat(m[1]);
-      const isRem = /remaining|剩余/i.test(m[0]);
-      emit({ weeklyUsedPercent: isRem ? Math.max(0, 100 - val) : val, plan: "Grok" });
-      return true;
-    }
-    return false;
-  }
-  let tries = 0;
-  const iv = setInterval(async () => {
-    tries++;
-    if (await probe() || tries > 45) clearInterval(iv);
-  }, 2400);
-  setTimeout(probe, 1200);
-})();
-"#
-        .to_string(),
-
-        "muse-web" => r#"
-(function() {
-  if (window.__qtMuseProbed) return;
-  window.__qtMuseProbed = true;
-  function emit(obj) {
-    const prev = document.title;
-    document.title = "__QT_QUOTA__:muse-web:" + JSON.stringify(obj);
-    setTimeout(() => { if (document.title.startsWith("__QT_QUOTA__:")) document.title = prev; }, 120);
-  }
-  async function probe() {
-    for (const ep of ["/api/usage", "/api/v1/usage", "/api/billing/usage", "/api/account/usage"]) {
-      try {
-        const r = await fetch(ep, { credentials: "include", headers: { "Accept": "application/json" } });
-        if (r.ok) {
-          const d = await r.json();
-          if (d && (d.weeklyUsedPercent != null || d.usedTokens != null || d.weeklyTokensRemaining != null || d.windows)) {
-            emit(d.data || d);
-            return true;
-          }
-        }
-      } catch (_) {}
-    }
-    // Inspect visible weekly token meter (e.g. "120M / 500M tokens" or "76% remaining")
-    const text = document.body ? document.body.innerText : "";
-    const mTok = text.match(/(\d+(?:\.\d+)?)\s*([MBK])\s*\/\s*(\d+(?:\.\d+)?)\s*([MBK])\s*tokens?/i);
-    if (mTok) {
-      const mult = (u) => u.toUpperCase() === "B" ? 1e9 : u.toUpperCase() === "M" ? 1e6 : 1e3;
-      const a = parseFloat(mTok[1]) * mult(mTok[2]);
-      const b = parseFloat(mTok[3]) * mult(mTok[4]);
-      if (b > 0) {
-        emit({ weeklyTokensUsed: a, weeklyTokensLimit: b, plan: b >= 2e9 ? "Maximum" : b >= 4e8 ? "Power" : "Free" });
-        return true;
-      }
-    }
-    const mPct = text.match(/(\d{1,3}(?:\.\d+)?)\s*%\s*(?:used|remaining|剩余|已用)/i);
-    if (mPct) {
-      const val = parseFloat(mPct[1]);
-      const isRem = /remaining|剩余/i.test(mPct[0]);
-      emit({ weeklyUsedPercent: isRem ? Math.max(0, 100 - val) : val, plan: "Muse" });
-      return true;
-    }
-    return false;
-  }
-  let tries = 0;
-  const iv = setInterval(async () => {
-    tries++;
-    if (await probe() || tries > 45) clearInterval(iv);
-  }, 2400);
-  setTimeout(probe, 1400);
-})();
-"#
-        .to_string(),
-
-        _ => String::new(),
     }
 }
 

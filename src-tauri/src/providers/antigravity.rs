@@ -79,7 +79,51 @@ pub fn parse_local_snapshot_at(body: &Value, now_ms: i64) -> Vec<QuotaWindow> {
             .or_else(|| pool["poolKey"].as_str())
             .unwrap_or("Model");
 
-        // 5-hour rolling pool: supports both `usedPct`/`remainingPct` + `resetTime` (RFC3339) and `remaining5hPct` + `reset5hMs`
+        // Weekly pool evaluated first so an active 100%-exhausted weekly pool prevents its paired 5h
+        // window from decaying to 0% and oscillating 0% <-> 100% every time the sidecar refreshes.
+        let used_wk = pool
+            .get("weeklyUsedPct")
+            .and_then(as_f64)
+            .or_else(|| {
+                pool.get("weeklyRemainingPct")
+                    .and_then(as_f64)
+                    .map(|r| 100.0 - r)
+            })
+            .or_else(|| {
+                pool.get("remainingWeeklyPct")
+                    .and_then(as_f64)
+                    .map(|r| 100.0 - r)
+            });
+        let weekly_win = if pool.get("hasWeekly").and_then(Value::as_bool) != Some(false)
+            && let Some(uw) = used_wk
+        {
+            let reset = pool
+                .get("weeklyResetTime")
+                .and_then(Value::as_str)
+                .and_then(parse_rfc3339_ms)
+                .or_else(|| pool.get("resetWeeklyMs").and_then(as_i64).map(epoch_to_ms));
+            let detail = format_cycle_detail(&pool["cycleWeekly"]);
+            Some(
+                QuotaWindow::percent_expiring(
+                    &format!("{name}:weekly"),
+                    &format!("周限 ({name})"),
+                    uw,
+                    reset,
+                    now_ms,
+                )
+                .window(Some(7 * 86400))
+                .with_detail(detail),
+            )
+        } else {
+            None
+        };
+
+        let weekly_exhausted = weekly_win
+            .as_ref()
+            .and_then(|w| w.used_percent)
+            .is_some_and(|p| p >= 99.9);
+
+        // 5-hour rolling pool
         let used_5h = pool
             .get("usedPct")
             .and_then(as_f64)
@@ -94,41 +138,27 @@ pub fn parse_local_snapshot_at(body: &Value, now_ms: i64) -> Vec<QuotaWindow> {
                 .and_then(parse_rfc3339_ms)
                 .or_else(|| pool.get("reset5hMs").and_then(as_i64).map(epoch_to_ms));
             let detail = format_cycle_detail(&pool["cycle5h"]);
-            windows.push(
-                QuotaWindow::percent_expiring(&format!("{name}:5h"), &format!("5h ({name})"), u5, reset, now_ms)
+            let win_5h = if weekly_exhausted {
+                QuotaWindow::percent(&format!("{name}:5h"), &format!("5h ({name})"), 100.0)
+                    .resets(weekly_win.as_ref().and_then(|w| w.resets_at))
                     .window(Some(5 * 3600))
-                    .with_detail(detail),
-            );
+                    .with_detail(detail)
+            } else {
+                QuotaWindow::percent_expiring(
+                    &format!("{name}:5h"),
+                    &format!("5h ({name})"),
+                    u5,
+                    reset,
+                    now_ms,
+                )
+                .window(Some(5 * 3600))
+                .with_detail(detail)
+            };
+            windows.push(win_5h);
         }
 
-        // Weekly pool: supports `weeklyUsedPct`/`weeklyRemainingPct` + `weeklyResetTime` and `remainingWeeklyPct` + `resetWeeklyMs`
-        let used_wk = pool
-            .get("weeklyUsedPct")
-            .and_then(as_f64)
-            .or_else(|| {
-                pool.get("weeklyRemainingPct")
-                    .and_then(as_f64)
-                    .map(|r| 100.0 - r)
-            })
-            .or_else(|| {
-                pool.get("remainingWeeklyPct")
-                    .and_then(as_f64)
-                    .map(|r| 100.0 - r)
-            });
-        if pool.get("hasWeekly").and_then(Value::as_bool) != Some(false)
-            && let Some(uw) = used_wk
-        {
-            let reset = pool
-                .get("weeklyResetTime")
-                .and_then(Value::as_str)
-                .and_then(parse_rfc3339_ms)
-                .or_else(|| pool.get("resetWeeklyMs").and_then(as_i64).map(epoch_to_ms));
-            let detail = format_cycle_detail(&pool["cycleWeekly"]);
-            windows.push(
-                QuotaWindow::percent_expiring(&format!("{name}:weekly"), &format!("周限 ({name})"), uw, reset, now_ms)
-                    .window(Some(7 * 86400))
-                    .with_detail(detail),
-            );
+        if let Some(wk) = weekly_win {
+            windows.push(wk);
         }
     }
     windows

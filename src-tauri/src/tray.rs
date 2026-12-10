@@ -1,16 +1,49 @@
-use crate::model::{ProviderSnapshot, ProviderStatus};
+use crate::model::{ProviderSnapshot, ProviderStatus, QuotaWindow};
 
 pub const ICON_SIZE: u32 = 32;
 
-/// Highest used percentage across all healthy windows, plus a label for the tooltip.
+/// Computes the representative `(used_percent, label)` for a single provider across its windows.
+///
+/// For multi-pool providers whose window IDs carry `<Pool>:<window>` prefixes (such as Antigravity's
+/// independent `Gemini` and `Claude & GPT` pools), if one sub-pool is 100% depleted (`>= 99.5%`) while
+/// another pool still has available quota (`< 99.5%`), the summary tracks the **usable** pool so an
+/// exhausted secondary pool never pins the tray gauge & desktop bar at `0%` for the rest of the week.
+pub fn provider_representative(windows: &[QuotaWindow]) -> Option<(f64, String)> {
+    let mut pools: Vec<(String, f64, String)> = Vec::new();
+    for w in windows {
+        let Some(p) = w.used_percent else { continue };
+        let pool_key = w
+            .id
+            .split_once(':')
+            .map(|(k, _)| k.to_string())
+            .unwrap_or_else(|| "_single".to_string());
+        if let Some(entry) = pools.iter_mut().find(|(k, _, _)| k == &pool_key) {
+            if p > entry.1 {
+                entry.1 = p;
+                entry.2 = w.label.clone();
+            }
+        } else {
+            pools.push((pool_key, p, w.label.clone()));
+        }
+    }
+    if pools.is_empty() {
+        return None;
+    }
+    let has_usable = pools.iter().any(|(_, p, _)| *p < 99.5);
+    pools
+        .into_iter()
+        .filter(|(_, p, _)| !has_usable || *p < 99.5)
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, p, lbl)| (p, lbl))
+}
+
+/// Highest representative used percentage across all healthy providers, plus a label for the tooltip.
 pub fn tightest(snaps: &[ProviderSnapshot]) -> Option<(f64, String)> {
     snaps
         .iter()
         .filter(|s| s.status == ProviderStatus::Ok)
-        .flat_map(|s| {
-            s.windows
-                .iter()
-                .filter_map(move |w| w.used_percent.map(|p| (p, format!("{} · {}", s.name, w.label))))
+        .filter_map(|s| {
+            provider_representative(&s.windows).map(|(p, lbl)| (p, format!("{} · {lbl}", s.name)))
         })
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
 }
@@ -23,13 +56,8 @@ pub fn tooltip(snaps: &[ProviderSnapshot]) -> String {
 pub fn tooltip_localized(snaps: &[ProviderSnapshot], is_en: bool) -> String {
     let mut lines = vec!["QuotaTray".to_string()];
     for s in snaps.iter().filter(|s| s.status == ProviderStatus::Ok) {
-        let top = s
-            .windows
-            .iter()
-            .filter_map(|w| w.used_percent.map(|p| (p, w)))
-            .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        match top {
-            Some((p, w)) => lines.push(format!("{}: {:.0}% {}", s.name, p, w.label)),
+        match provider_representative(&s.windows) {
+            Some((p, lbl)) => lines.push(format!("{}: {:.0}% {lbl}", s.name, p)),
             None => {
                 if let Some(d) = s.windows.first().and_then(|w| w.detail.clone()) {
                     lines.push(format!("{}: {}", s.name, d));
@@ -113,6 +141,19 @@ mod tests {
         let t = tightest(&[s("a", true, 30.0), s("b", false, 99.0), s("c", true, 70.0)]).unwrap();
         assert_eq!(t.0, 70.0);
         assert!(tightest(&[]).is_none());
+    }
+
+    #[test]
+    fn antigravity_exhausted_claude_pool_yields_to_usable_gemini_pool() {
+        let wins = vec![
+            QuotaWindow::percent("Gemini:5h", "5h (Gemini)", 34.7),
+            QuotaWindow::percent("Gemini:weekly", "周限 (Gemini)", 69.4),
+            QuotaWindow::percent("Claude & GPT:5h", "5h (Claude & GPT)", 100.0),
+            QuotaWindow::percent("Claude & GPT:weekly", "周限 (Claude & GPT)", 100.0),
+        ];
+        let (used, lbl) = provider_representative(&wins).unwrap();
+        assert!((used - 69.4).abs() < 0.01);
+        assert_eq!(lbl, "周限 (Gemini)");
     }
 
     #[test]

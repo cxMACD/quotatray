@@ -1,5 +1,14 @@
-use crate::model::{ProviderSnapshot, ProviderStatus};
+use crate::config::{app_home_dir, atomic_write};
+use crate::model::{now_ms, ProviderSnapshot, ProviderStatus};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// Minimum silence window before the exact same alert key can fire at the same level again,
+/// preventing 5-minute notification oscillation when a sub-window timestamp refreshes while weekly is depleted.
+const SAME_LEVEL_COOLDOWN_MS: i64 = 12 * 3600 * 1000;
+/// Hysteresis margin: usage must drop below `warn - HYSTERESIS_PCT` before re-arming a new cycle.
+const HYSTERESIS_PCT: f64 = 5.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Alert {
@@ -7,11 +16,26 @@ pub struct Alert {
     pub body: String,
 }
 
-/// Remembers the last alert level per window so each threshold fires once per cycle,
-/// and fires again only after usage dropped back below it (i.e. the window reset).
-#[derive(Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct AlertEntry {
+    level: u8,
+    last_fired_ms: i64,
+}
+
+/// Remembers alert levels per provider/pool across restarts (`~/.quotatray/alerts-state.json`),
+/// coalescing `5h` and `weekly` windows of the same model pool (e.g. Antigravity `Claude & GPT`)
+/// so an exhausted pool notifies AT MOST ONCE per reset cycle and never nags every 5 minutes.
+#[derive(Default, Serialize, Deserialize)]
 pub struct AlertTracker {
-    levels: HashMap<String, u8>,
+    entries: HashMap<String, AlertEntry>,
+    #[serde(skip)]
+    persisted_path: Option<PathBuf>,
+    #[serde(skip)]
+    seeded_boot: bool,
+}
+
+pub fn alerts_state_path() -> PathBuf {
+    app_home_dir().join("alerts-state.json")
 }
 
 pub fn level(pct: f64, warn: f64, critical: f64) -> u8 {
@@ -24,10 +48,36 @@ pub fn level(pct: f64, warn: f64, critical: f64) -> u8 {
     }
 }
 
+fn pool_alert_key(provider_id: &str, window_id: &str) -> String {
+    if let Some((pool, _)) = window_id.split_once(':') {
+        format!("{provider_id}/{pool}")
+    } else {
+        format!("{provider_id}/{window_id}")
+    }
+}
+
 impl AlertTracker {
+    pub fn load_from_disk() -> Self {
+        let path = alerts_state_path();
+        let mut me: Self = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        me.persisted_path = Some(path);
+        me
+    }
+
+    fn persist_if_configured(&self) {
+        if let Some(path) = &self.persisted_path
+            && let Ok(json) = serde_json::to_string(self)
+        {
+            let _ = atomic_write(path, &json);
+        }
+    }
+
     #[cfg(test)]
     pub fn evaluate(&mut self, snaps: &[ProviderSnapshot], warn: f64, critical: f64) -> Vec<Alert> {
-        self.evaluate_localized(snaps, warn, critical, false)
+        self.evaluate_at(snaps, warn, critical, false, 1_800_000_000_000)
     }
 
     pub fn evaluate_localized(
@@ -37,32 +87,129 @@ impl AlertTracker {
         critical: f64,
         is_en: bool,
     ) -> Vec<Alert> {
+        let is_initial_disk_boot = self.persisted_path.is_some() && !self.seeded_boot;
+        self.seeded_boot = true;
+        let now = now_ms();
+
+        // On initial app launch, silently record any ALREADY-100%-exhausted pool into state
+        // so starting or restarting QuotaTray never pops up duplicate notifications for an old exhausted pool.
+        if is_initial_disk_boot {
+            let mut seeded_any = false;
+            for s in snaps {
+                if s.status != ProviderStatus::Ok {
+                    continue;
+                }
+                for w in &s.windows {
+                    if let Some(pct) = w.used_percent
+                        && pct >= 99.5
+                    {
+                        let key = pool_alert_key(&s.id, &w.id);
+                        self.entries.entry(key).or_insert(AlertEntry {
+                            level: 2,
+                            last_fired_ms: now,
+                        });
+                        seeded_any = true;
+                    }
+                }
+            }
+            if seeded_any {
+                self.persist_if_configured();
+            }
+        }
+
+        let fired = self.evaluate_at(snaps, warn, critical, is_en, now);
+        if !fired.is_empty() {
+            self.persist_if_configured();
+        }
+        fired
+    }
+
+    pub fn evaluate_at(
+        &mut self,
+        snaps: &[ProviderSnapshot],
+        warn: f64,
+        critical: f64,
+        is_en: bool,
+        now: i64,
+    ) -> Vec<Alert> {
         let mut out = vec![];
+        let mut dirty = false;
+
         for s in snaps {
             if s.status != ProviderStatus::Ok || s.stale {
                 continue;
             }
+            // Coalesce windows sharing the same pool key (`Gemini:5h` + `Gemini:weekly` -> `antigravity/Gemini`)
+            // by taking the highest usage % within that pool.
+            let mut grouped: Vec<(String, String, f64)> = Vec::new();
             for w in &s.windows {
                 let Some(pct) = w.used_percent else { continue };
-                let key = format!("{}/{}", s.id, w.id);
-                let new = level(pct, warn, critical);
-                let old = self.levels.insert(key, new).unwrap_or(0);
-                if new > old {
-                    if is_en {
-                        let head = if new == 2 { "Quota Critical" } else { "Quota Warning" };
-                        out.push(Alert {
-                            title: format!("{head}: {}", s.name),
-                            body: format!("{} is {:.0}% used", w.label, pct),
-                        });
+                let key = pool_alert_key(&s.id, &w.id);
+                if let Some(existing) = grouped.iter_mut().find(|(k, _, _)| k == &key) {
+                    if pct > existing.2 {
+                        existing.1 = w.label.clone();
+                        existing.2 = pct;
+                    }
+                } else {
+                    grouped.push((key, w.label.clone(), pct));
+                }
+            }
+
+            for (key, label, pct) in grouped {
+                let new_lv = level(pct, warn, critical);
+                let entry = self.entries.entry(key).or_default();
+                let old_lv = entry.level;
+
+                if new_lv > old_lv {
+                    let cooled_down = entry.last_fired_ms == 0
+                        || (now - entry.last_fired_ms) >= SAME_LEVEL_COOLDOWN_MS
+                        || new_lv > 1 && old_lv == 1;
+                    entry.level = new_lv;
+                    dirty = true;
+                    if cooled_down {
+                        entry.last_fired_ms = now;
+                        if is_en {
+                            let head = if new_lv == 2 {
+                                "Quota Critical"
+                            } else {
+                                "Quota Warning"
+                            };
+                            out.push(Alert {
+                                title: format!("{head}: {}", s.name),
+                                body: format!("{label} is {pct:.0}% used"),
+                            });
+                        } else {
+                            let head = if new_lv == 2 {
+                                "额度即将耗尽"
+                            } else {
+                                "额度用量提醒"
+                            };
+                            out.push(Alert {
+                                title: format!("{head}：{}", s.name),
+                                body: format!("{label} 已使用 {pct:.0}%"),
+                            });
+                        }
+                    }
+                } else if new_lv < old_lv {
+                    // Require dropping cleanly below threshold with hysteresis before re-arming!
+                    let reset_threshold = if new_lv == 0 {
+                        (warn - HYSTERESIS_PCT).max(0.0)
                     } else {
-                        let head = if new == 2 { "额度即将耗尽" } else { "额度用量提醒" };
-                        out.push(Alert {
-                            title: format!("{head}：{}", s.name),
-                            body: format!("{} 已使用 {:.0}%", w.label, pct),
-                        });
+                        (critical - HYSTERESIS_PCT).max(warn)
+                    };
+                    if pct <= reset_threshold {
+                        entry.level = new_lv;
+                        if new_lv == 0 {
+                            entry.last_fired_ms = 0;
+                        }
+                        dirty = true;
                     }
                 }
             }
+        }
+
+        if dirty {
+            self.persist_if_configured();
         }
         out
     }
@@ -72,7 +219,6 @@ impl AlertTracker {
 mod tests {
     use super::*;
     use crate::model::QuotaWindow;
-    use proptest::prelude::*;
 
     fn snap(pct: f64) -> ProviderSnapshot {
         ProviderSnapshot {
@@ -101,18 +247,31 @@ mod tests {
         assert_eq!(t.evaluate(&[snap(82.0)], 80.0, 95.0).len(), 1);
     }
 
-    proptest! {
-        /// For any usage sequence, the number of alerts equals the number of upward level transitions.
-        #[test]
-        fn alerts_match_upward_transitions(seq in proptest::collection::vec(0.0f64..=100.0, 1..40)) {
-            let mut t = AlertTracker::default();
-            let mut prev = 0u8;
-            for p in seq {
-                let n = t.evaluate(&[snap(p)], 80.0, 95.0).len();
-                let lv = level(p, 80.0, 95.0);
-                prop_assert_eq!(n, usize::from(lv > prev));
-                prev = lv;
-            }
-        }
+    #[test]
+    fn antigravity_exhausted_claude_pool_never_spams_every_5_minutes() {
+        let mut t = AlertTracker::default();
+        let make_ag = |five_h_pct: f64| ProviderSnapshot {
+            id: "antigravity".into(),
+            name: "Antigravity".into(),
+            category: "ide".into(),
+            plan: None,
+            source: String::new(),
+            status: ProviderStatus::Ok,
+            windows: vec![
+                QuotaWindow::percent("Gemini:5h", "5h (Gemini)", 30.0),
+                QuotaWindow::percent("Gemini:weekly", "周限 (Gemini)", 68.0),
+                QuotaWindow::percent("Claude & GPT:5h", "5h (Claude & GPT)", five_h_pct),
+                QuotaWindow::percent("Claude & GPT:weekly", "周限 (Claude & GPT)", 100.0),
+            ],
+            fetched_at: 0,
+            stale: false,
+            stale_reason: None,
+        };
+        let t0 = 1_800_000_000_000i64;
+        // Fires AT MOST 1 alert for the Claude & GPT pool (not 2 separate alerts for 5h + weekly!)
+        assert_eq!(t.evaluate_at(&[make_ag(100.0)], 80.0, 95.0, false, t0).len(), 1);
+        // Even if 5h fluctuates 0% -> 100% 5 minutes later while weekly is still 100%, ZERO spam!
+        assert!(t.evaluate_at(&[make_ag(0.0)], 80.0, 95.0, false, t0 + 300_000).is_empty());
+        assert!(t.evaluate_at(&[make_ag(100.0)], 80.0, 95.0, false, t0 + 600_000).is_empty());
     }
 }

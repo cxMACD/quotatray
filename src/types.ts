@@ -29,6 +29,8 @@ export type AccountType =
   | "glm"
   | "minimax"
   | "kimi-code"
+  | "aliyun"
+  | "volcengine"
   | "newapi"
   | "deepseek"
   | "siliconflow"
