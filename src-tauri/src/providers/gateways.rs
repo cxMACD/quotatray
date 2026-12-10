@@ -256,7 +256,8 @@ pub fn parse_generic_gateway_usage(body: &Value) -> Vec<QuotaWindow> {
 }
 
 /// Short-lived (<2ms, mtime-memoized) read-only scan of `~/.cc-switch/cc-switch.db` for configured
-/// providers that expose standard quota/balance APIs, deduplicating identical normalized base URLs.
+/// providers that expose standard quota/balance APIs, strictly deduplicating identical base URLs,
+/// identical API keys, and identical provider names across multi-app tabs & mirror domains.
 pub fn discover_cc_switch_endpoints(ctx: &Ctx) -> Vec<DiscoveredEndpoint> {
     let db_path = ctx.home.join(".cc-switch").join("cc-switch.db");
     let Ok(meta) = std::fs::metadata(&db_path) else {
@@ -282,7 +283,7 @@ pub fn discover_cc_switch_endpoints(ctx: &Ctx) -> Vec<DiscoveredEndpoint> {
     let _ = conn.busy_timeout(Duration::from_millis(150));
 
     let Ok(mut stmt) = conn.prepare(
-        "SELECT name, settings_config, website_url, is_current FROM providers ORDER BY is_current DESC, sort_index ASC LIMIT 80",
+        "SELECT name, settings_config, is_current FROM providers ORDER BY is_current DESC, sort_index ASC LIMIT 120",
     ) else {
         return vec![];
     };
@@ -291,54 +292,65 @@ pub fn discover_cc_switch_endpoints(ctx: &Ctx) -> Vec<DiscoveredEndpoint> {
         Ok((
             r.get::<_, String>(0).unwrap_or_default(),
             r.get::<_, String>(1).unwrap_or_default(),
-            r.get::<_, Option<String>>(2).unwrap_or(None),
-            r.get::<_, i64>(3).unwrap_or(0) == 1,
+            r.get::<_, i64>(2).unwrap_or(0) == 1,
         ))
     });
     let Ok(rows) = rows else { return vec![] };
 
+    let collected: Vec<(String, String, bool)> = rows.flatten().collect();
+    let out = dedup_cc_rows(&collected);
+
+    if let Ok(mut guard) = cc_memo().write() {
+        *guard = Some((mtime, flen, out.clone()));
+    }
+    out
+}
+
+pub fn dedup_cc_rows(rows: &[(String, String, bool)]) -> Vec<DiscoveredEndpoint> {
     let mut seen_bases = HashSet::new();
+    let mut seen_keys = HashSet::new();
     let mut seen_names = HashSet::new();
     let mut out = vec![];
 
-    for row in rows.flatten() {
-        let (name, cfg_raw, website, is_current) = row;
-        let Ok(cfg_json) = serde_json::from_str::<Value>(&cfg_raw) else { continue };
-        let Some((base_url, api_key, model)) = extract_endpoint_from_cc_config(&cfg_json, website.as_deref()) else {
+    for (name, cfg_raw, is_current) in rows {
+        let Ok(cfg_json) = serde_json::from_str::<Value>(cfg_raw) else {
+            continue;
+        };
+        let Some((base_url, api_key, model)) = extract_endpoint_from_cc_config(&cfg_json, None)
+        else {
             continue;
         };
         if is_local_url(&base_url) {
             continue;
         }
         let norm_base = balances::normalise_v1(&base_url).to_ascii_lowercase();
-        if !seen_bases.insert(norm_base.clone()) {
+        let norm_name = name.trim().to_ascii_lowercase();
+
+        // One upstream API base, one API key, or one named relay (e.g. `agnes` across Claude/Codex/Gemini
+        // tabs or `.com`/`.cn` mirror domains) MUST collapse to a single quota monitor entry!
+        if seen_bases.contains(&norm_base)
+            || seen_keys.contains(&api_key)
+            || (!norm_name.is_empty() && seen_names.contains(&norm_name))
+        {
             continue;
         }
-        let host = norm_base
-            .split("://")
-            .nth(1)
-            .and_then(|s| s.split('/').next())
-            .unwrap_or("");
-        let display_name = if seen_names.insert(name.to_ascii_lowercase()) || host.is_empty() {
-            name.clone()
-        } else {
-            format!("{name} ({host})")
-        };
+        seen_bases.insert(norm_base.clone());
+        seen_keys.insert(api_key.clone());
+        if !norm_name.is_empty() {
+            seen_names.insert(norm_name);
+        }
+
         out.push(DiscoveredEndpoint {
             id: stable_endpoint_id(&norm_base),
-            name: display_name,
+            name: name.trim().to_string(),
             base_url,
             api_key: Some(api_key),
             model_hint: model,
-            is_active_current: is_current,
+            is_active_current: *is_current,
         });
         if out.len() >= 10 {
             break;
         }
-    }
-
-    if let Ok(mut guard) = cc_memo().write() {
-        *guard = Some((mtime, flen, out.clone()));
     }
     out
 }
@@ -451,6 +463,41 @@ mod tests {
     fn parses_gateway_usage_variants() {
         let w = parse_generic_gateway_usage(&json!({"data": {"used": 25, "limit": 100}}));
         assert_eq!(w[0].used_percent, Some(25.0));
+    }
+
+    #[test]
+    fn deduplicates_multi_app_and_mirror_domain_agnes_entries() {
+        let rows = vec![
+            (
+                "agnes".to_string(),
+                json!({"env": {"ANTHROPIC_BASE_URL": "https://apihub.agnes-ai.com/v1", "ANTHROPIC_AUTH_TOKEN": "sk-agnes-same-key"}}).to_string(),
+                true,
+            ),
+            (
+                "agnes".to_string(),
+                json!({"env": {"ANTHROPIC_BASE_URL": "https://api.agnes-ai.cn/v1", "ANTHROPIC_AUTH_TOKEN": "sk-agnes-same-key"}}).to_string(),
+                false,
+            ),
+            (
+                "agnes".to_string(),
+                json!({"env": {"OPENAI_BASE_URL": "https://apihub.agnes-ai.com/v1", "OPENAI_API_KEY": "sk-agnes-other"}}).to_string(),
+                false,
+            ),
+            (
+                "qwen3.6-plus".to_string(),
+                json!({"env": {"OPENAI_BASE_URL": "https://relay.example.com/v1", "OPENAI_API_KEY": "sk-shared-48"}}).to_string(),
+                false,
+            ),
+            (
+                "deepseek-v4".to_string(),
+                json!({"env": {"OPENAI_BASE_URL": "https://relay2.example.com/v1", "OPENAI_API_KEY": "sk-shared-48"}}).to_string(),
+                false,
+            ),
+        ];
+        let deduped = dedup_cc_rows(&rows);
+        assert_eq!(deduped.len(), 2);
+        assert_eq!(deduped[0].name, "agnes");
+        assert_eq!(deduped[1].name, "qwen3.6-plus");
     }
 
     proptest! {

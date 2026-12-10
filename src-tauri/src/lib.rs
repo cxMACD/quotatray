@@ -131,11 +131,42 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn resize_capsule(app: AppHandle, width: f64, height: f64) {
+fn start_capsule_drag(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("capsule") {
+        let _ = w.start_dragging();
+    }
+}
+
+#[tauri::command]
+fn resize_capsule(app: AppHandle, state: State<'_, Arc<AppState>>, width: f64, height: f64) {
     if let Some(w) = app.get_webview_window("capsule") {
         let cw = width.clamp(36.0, 980.0);
         let ch = height.clamp(36.0, 900.0);
         let _ = w.set_size(Size::Logical(LogicalSize::new(cw, ch)));
+
+        // Keep the capsule fully inside the monitor work area when flipping horizontal <-> vertical near edges.
+        if let Ok(pos) = w.outer_position()
+            && let Some(mon) = w
+                .current_monitor()
+                .ok()
+                .flatten()
+                .or_else(|| w.primary_monitor().ok().flatten())
+        {
+            let area = mon.work_area();
+            let scale = w.scale_factor().unwrap_or(mon.scale_factor());
+            let pw = (cw * scale).round() as i32;
+            let ph = (ch * scale).round() as i32;
+            let max_x = (area.position.x + area.size.width as i32 - pw).max(area.position.x);
+            let max_y = (area.position.y + area.size.height as i32 - ph).max(area.position.y);
+            let nx = pos.x.clamp(area.position.x, max_x);
+            let ny = pos.y.clamp(area.position.y, max_y);
+            if (nx, ny) != (pos.x, pos.y) {
+                let _ = w.set_position(Position::Physical(PhysicalPosition::new(nx, ny)));
+                if let Ok(mut g) = state.capsule_pos.lock() {
+                    *g = Some((nx, ny));
+                }
+            }
+        }
     }
 }
 
@@ -761,7 +792,9 @@ pub fn run() {
         .initial_snapshots()
         .into_iter()
         .filter(|s| {
-            (s.id.starts_with("account:") || initial_cfg.enabled_apps.iter().any(|e| e == &s.id))
+            (s.id.starts_with("account:")
+                || (initial_cfg.auto_discover && s.id.starts_with("ccswitch:"))
+                || initial_cfg.enabled_apps.iter().any(|e| e == &s.id))
                 && !initial_cfg.disabled.iter().any(|d| d == &s.id)
         })
         .collect();
@@ -782,7 +815,11 @@ pub fn run() {
     });
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|a| a == "--quit" || a == "--replace") {
+                app.exit(0);
+                return;
+            }
             let st = app.state::<Arc<AppState>>();
             show_popover(app, st.inner(), None);
         }))
@@ -804,6 +841,7 @@ pub fn run() {
             hide_popover,
             get_autostart,
             set_autostart,
+            start_capsule_drag,
             resize_capsule,
             get_local_app_icons,
             config_path,

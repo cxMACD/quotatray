@@ -190,7 +190,7 @@ pub async fn fetch_all(
             gateways::fetch_discovered_cc_switch(ctx, cache, force_manual, now)
                 .await
                 .into_iter()
-                .filter(|(s, _, _)| enabled(&s.id))
+                .filter(|(s, _, _)| !cfg.disabled.iter().any(|d| d == &s.id))
                 .collect::<Vec<_>>()
         } else {
             vec![]
@@ -232,7 +232,9 @@ pub async fn fetch_local_fast(
     use std::collections::{HashMap, HashSet};
     let enabled_set: HashSet<&str> = cfg.enabled_apps.iter().map(String::as_str).collect();
     let enabled = |id: &str| {
-        (id.starts_with("account:") || enabled_set.contains(id))
+        (id.starts_with("account:")
+            || (cfg.auto_discover && id.starts_with("ccswitch:"))
+            || enabled_set.contains(id))
             && !cfg.disabled.iter().any(|d| d == id)
     };
     let mut map: HashMap<String, ProviderSnapshot> = cache

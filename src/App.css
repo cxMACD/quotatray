@@ -507,15 +507,23 @@ body,
 .dock-grip {
   display: grid;
   place-items: center;
+  align-self: stretch;
   color: var(--text-muted);
-  opacity: 0.65;
+  opacity: 0.72;
   cursor: grab;
-  padding: 4px 2px;
+  padding: 4px 4px;
+  border-radius: 6px;
   flex-shrink: 0;
+  user-select: none;
+}
+.dock-strip.vertical .dock-grip {
+  width: 100%;
+  padding: 4px 0;
 }
 .dock-grip:hover {
   opacity: 1;
   color: var(--text-secondary);
+  background: var(--card-subtle);
 }
 .dock-grip * {
   pointer-events: none;

@@ -53,8 +53,10 @@ export function AppPicker({
   const cycleApps = APP_CATALOG.filter((a) => a.group === "cycle");
   const creditApps = APP_CATALOG.filter((a) => a.group === "credits");
 
-  // Also include any custom Coding Plan / API Balance accounts added by the user
-  const customApps = snaps.filter((s) => s.id.startsWith("account:"));
+  // Also include any custom Coding Plan / API Balance accounts or deduplicated cc-switch items
+  const customApps = snaps.filter(
+    (s) => s.id.startsWith("account:") || (config.autoDiscover && s.id.startsWith("ccswitch:")),
+  );
 
   const openWebAuth = (e: React.MouseEvent, providerId: string) => {
     e.stopPropagation();

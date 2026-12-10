@@ -194,7 +194,7 @@ export default function App() {
   };
 
   const toggleWhitelistApp = async (id: string) => {
-    if (id.startsWith("account:")) {
+    if (id.startsWith("account:") || id.startsWith("ccswitch:")) {
       const nextDisabled = config.disabled.includes(id)
         ? config.disabled.filter((d) => d !== id)
         : [...config.disabled, id];
@@ -258,9 +258,10 @@ export default function App() {
         if (s.id === "config") return true;
         if (disabledSet.has(s.id)) return false;
         if (s.id.startsWith("account:")) return true;
+        if (config.autoDiscover && s.id.startsWith("ccswitch:")) return true;
         return enabledSet.has(s.id);
       }),
-    [sorted, enabledSet, disabledSet],
+    [sorted, enabledSet, disabledSet, config.autoDiscover],
   );
 
   const inactive = useMemo(

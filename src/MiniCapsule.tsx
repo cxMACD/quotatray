@@ -28,6 +28,7 @@ function compactCreditsBadge(detail: string, fallback: string): string {
 function buildSlots(
   snaps: ProviderSnapshot[],
   enabledApps: string[] | undefined,
+  autoDiscover: boolean | undefined,
   disabled: string[],
   capsuleHidden: string[],
   displayMode: DisplayMode,
@@ -42,7 +43,12 @@ function buildSlots(
 
   for (const s of snaps) {
     if (hiddenSet.has(s.id)) continue;
-    if (hasExplicitWhitelist && !s.id.startsWith("account:") && !enabledSet.has(s.id)) {
+    if (
+      hasExplicitWhitelist &&
+      !s.id.startsWith("account:") &&
+      !(autoDiscover && s.id.startsWith("ccswitch:")) &&
+      !enabledSet.has(s.id)
+    ) {
       continue;
     }
     if (s.status.kind !== "ok" || s.windows.length === 0) continue;
@@ -103,6 +109,9 @@ export function MiniCapsule({
   const [hovered, setHovered] = useState(false);
   const [controlsHovered, setControlsHovered] = useState(false);
   const stripRef = useRef<HTMLDivElement | null>(null);
+  const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const dragOriginRef = useRef<{ x: number; y: number; started: boolean } | null>(null);
+  const suppressClickUntilRef = useRef<number>(0);
   const lang = resolveLang(config.lang);
   const t = I18N[lang];
 
@@ -111,6 +120,7 @@ export function MiniCapsule({
       buildSlots(
         snaps,
         config.enabledApps,
+        config.autoDiscover,
         config.disabled ?? [],
         config.capsuleHidden ?? [],
         config.displayMode,
@@ -121,6 +131,7 @@ export function MiniCapsule({
     [
       snaps,
       config.enabledApps,
+      config.autoDiscover,
       config.disabled,
       config.capsuleHidden,
       config.displayMode,
@@ -132,26 +143,92 @@ export function MiniCapsule({
 
   const isVertical = config.capsuleOrientation === "vertical";
 
-  const syncWindowToIntrinsicBounds = () => {
+  const syncWindowToIntrinsicBounds = (force = false) => {
     if (!inTauri || !stripRef.current) return;
-    const rect = stripRef.current.getBoundingClientRect();
-    const width = Math.max(40, Math.ceil(rect.width));
-    const height = Math.max(40, Math.ceil(rect.height));
+    const el = stripRef.current;
+    const rect = el.getBoundingClientRect();
+    const width = Math.max(40, el.offsetWidth, Math.ceil(rect.width));
+    const height = Math.max(40, el.offsetHeight, Math.ceil(rect.height));
+    const prev = lastSizeRef.current;
+    if (!force && Math.abs(width - prev.w) < 1 && Math.abs(height - prev.h) < 1) {
+      return;
+    }
+    lastSizeRef.current = { w: width, h: height };
     invoke("resize_capsule", { width, height }).catch(() => {});
   };
 
   useLayoutEffect(() => {
-    syncWindowToIntrinsicBounds();
+    syncWindowToIntrinsicBounds(true);
+    const raf = requestAnimationFrame(() => syncWindowToIntrinsicBounds(false));
+    return () => cancelAnimationFrame(raf);
   }, [inTauri, isVertical, slots.length, lang, config.displayMode]);
 
   useEffect(() => {
     if (!inTauri || !stripRef.current || typeof ResizeObserver === "undefined") return;
     const obs = new ResizeObserver(() => {
-      syncWindowToIntrinsicBounds();
+      syncWindowToIntrinsicBounds(false);
     });
     obs.observe(stripRef.current);
     return () => obs.disconnect();
   }, [inTauri]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const clearHover = () => {
+      setHovered(false);
+      setControlsHovered(false);
+      dragOriginRef.current = null;
+    };
+    window.addEventListener("blur", clearHover);
+    return () => window.removeEventListener("blur", clearHover);
+  }, []);
+
+  const startNativeDrag = () => {
+    if (!inTauri) return;
+    setHovered(false);
+    setControlsHovered(false);
+    invoke("start_capsule_drag").catch(() => {});
+  };
+
+  const handleStripMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!inTauri || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    const interactive = target?.closest("button");
+    if (!interactive) {
+      e.preventDefault();
+      startNativeDrag();
+      return;
+    }
+    dragOriginRef.current = { x: e.screenX, y: e.screenY, started: false };
+  };
+
+  const handleStripMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const orig = dragOriginRef.current;
+    if (!orig || orig.started) return;
+    if ((e.buttons & 1) === 0) {
+      dragOriginRef.current = null;
+      return;
+    }
+    const dx = e.screenX - orig.x;
+    const dy = e.screenY - orig.y;
+    if (dx * dx + dy * dy >= 16) {
+      orig.started = true;
+      suppressClickUntilRef.current = Date.now() + 450;
+      dragOriginRef.current = null;
+      startNativeDrag();
+    }
+  };
+
+  const handleStripMouseUp = () => {
+    dragOriginRef.current = null;
+  };
+
+  const handleClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (Date.now() < suppressClickUntilRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
 
   const openPopover = () => {
     if (inTauri) {
@@ -177,6 +254,8 @@ export function MiniCapsule({
   const flipOrientation = () => {
     const nextOrientation: CapsuleOrientation = isVertical ? "horizontal" : "vertical";
     const next = { ...config, capsuleOrientation: nextOrientation };
+    setHovered(false);
+    setControlsHovered(false);
     onUpdateConfig?.(next);
     if (inTauri) {
       invoke("save_config", { cfg: next }).catch(() => {});
@@ -197,15 +276,26 @@ export function MiniCapsule({
     <div
       ref={stripRef}
       className={`dock-strip ${isVertical ? "vertical" : "horizontal"} ${ghostDimmed ? "ghosted" : ""}`}
+      onMouseDown={handleStripMouseDown}
+      onMouseMove={handleStripMouseMove}
+      onMouseUp={handleStripMouseUp}
+      onClickCapture={handleClickCapture}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => {
         setHovered(false);
         setControlsHovered(false);
+        dragOriginRef.current = null;
       }}
-      data-tauri-drag-region
     >
-      <div className="dock-grip" title={t.dockDragTip} data-tauri-drag-region>
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+      <div className="dock-grip" title={t.dockDragTip}>
+        <svg
+          width="10"
+          height="10"
+          viewBox="0 0 10 10"
+          fill="currentColor"
+          aria-hidden="true"
+          style={isVertical ? { transform: "rotate(90deg)" } : undefined}
+        >
           <circle cx="3" cy="2" r="1" />
           <circle cx="7" cy="2" r="1" />
           <circle cx="3" cy="5" r="1" />
