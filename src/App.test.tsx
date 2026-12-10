@@ -65,6 +65,13 @@ describe("QuotaTray v0.3 Frosted Glass & Multi-Agent Dock System", () => {
     fireEvent.click(screen.getByText("Claude 暖黑"));
     expect(document.documentElement.dataset.theme).toBe("claude-dark");
 
+    // Threshold numeric input can be cleared with Backspace without snapping back to 80 mid-edit
+    const warnInput = screen.getByDisplayValue("80") as HTMLInputElement;
+    fireEvent.change(warnInput, { target: { value: "" } });
+    expect(warnInput.value).toBe("");
+    fireEvent.change(warnInput, { target: { value: "75" } });
+    expect(warnInput.value).toBe("75");
+
     // Add a relay without Base URL -> validation blocks save
     fireEvent.click(screen.getByText("+ 中转站"));
     fireEvent.click(screen.getByText("保存并生效"));
@@ -151,6 +158,13 @@ describe("QuotaTray v0.3 Frosted Glass & Multi-Agent Dock System", () => {
 
     const strip = container.querySelector(".dock-strip") as HTMLElement;
     expect(strip.classList.contains("horizontal")).toBe(true);
+
+    // Dedicated drag grip carries data-tauri-drag-region while clickable slot buttons do NOT swallow click events
+    const grip = container.querySelector(".dock-grip") as HTMLElement;
+    expect(grip.hasAttribute("data-tauri-drag-region")).toBe(true);
+    const firstSlot = container.querySelector("button.dock-slot") as HTMLButtonElement;
+    expect(firstSlot).toBeTruthy();
+    expect(firstSlot.hasAttribute("data-tauri-drag-region")).toBe(false);
 
     // Hover over slot triggers ghost dodge opacity class when capsuleGhost is enabled
     fireEvent.mouseEnter(strip);

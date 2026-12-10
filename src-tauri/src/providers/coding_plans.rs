@@ -3,7 +3,7 @@
 //! - MiniMax Coding Plan (`api.minimaxi.com` / `api.minimax.io`)
 //! - Kimi Code (`api.kimi.com/coding/v1/usages` + `~/.kimi/credentials/kimi-code.json`)
 
-use super::{as_f64, as_i64, check_status, read_json, Ctx};
+use super::{as_f64, as_i64, check_envelope_error, check_status, read_json, Ctx};
 use crate::model::{epoch_to_ms, now_ms, parse_rfc3339_ms, FetchError, Fetched, QuotaWindow};
 use serde_json::Value;
 
@@ -24,6 +24,7 @@ pub async fn fetch_glm(ctx: &Ctx, api_key: &str, base_url: Option<&str>) -> Resu
         .send()
         .await?;
     let body: Value = check_status(resp, "GLM Coding Plan 额度接口").await?.json().await?;
+    check_envelope_error(&body, "GLM Coding Plan")?;
     let mut f = parse_glm(&body);
     f.source = if is_intl {
         "api.z.ai quota/limit".into()
@@ -93,6 +94,7 @@ pub async fn fetch_minimax(ctx: &Ctx, api_key: &str, base_url: Option<&str>) -> 
         .send()
         .await?;
     let body: Value = check_status(resp, "MiniMax Coding Plan 接口").await?.json().await?;
+    check_envelope_error(&body, "MiniMax Coding Plan")?;
     let mut f = parse_minimax(&body, now_ms());
     f.source = if is_intl {
         "api.minimax.io coding_plan/remains".into()
@@ -153,7 +155,11 @@ pub fn parse_minimax(body: &Value, now: i64) -> Fetched {
             first.get("current_weekly_usage_count").and_then(as_f64),
         ) && w_total > 0.0
         {
-            let used = (w_total - w_val).clamp(0.0, w_total);
+            let used = if let Some(explicit_used) = first.get("current_weekly_used_count").and_then(as_f64) {
+                explicit_used.clamp(0.0, w_total)
+            } else {
+                (w_total - w_val).clamp(0.0, w_total)
+            };
             let rem = (w_total - used).max(0.0);
             let reset = first
                 .get("weekly_end_time")

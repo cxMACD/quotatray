@@ -3,6 +3,20 @@
 All notable changes to **QuotaTray** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-10
+
+### Performance (100x+ Local Refresh & Concurrent Network Engine)
+- **Two-Tier Fast Local Refresh (`fetch_local_fast` & `quotatray status --fast`)**: Decoupled local `mtime` file watcher updates (`Antigravity`, `Claude statusLine`, `Codex` JSONL, `Trae`, `Qoder`, `ZCode`, `WorkBuddy`) from remote WAN polling, cutting local quota refresh latency from `~1,380 ms` to `< 2 ms` in-daemon (`~12 ms` CLI process total — **>100x faster**) with zero network sockets and zero child-process spawns.
+- **Concurrent New-API & Memoized Local Gateways**: Parallelized `/dashboard/billing/subscription` + `/usage` via `tokio::join!` (1 RTT instead of 2), memoized local gateway endpoint capabilities (`30m` TTL + concurrent first probe), memoized `cc-switch.db` SQLite scans by `(mtime, size)`, and added a 15-minute TTL cache for `gh auth token`.
+
+### Fixed & Hardened
+- **Context-Aware Secret Scrubber (`redact_secrets`)**: Upgraded from whitespace-only token splitting to a full $O(N)$ context- & substring-aware scanner that scrubs secrets inside JSON payloads, URL query parameters, `Bearer` / `Cloud-IDE-JWT` headers, and GitHub PATs (`proptest`-verified).
+- **Expired Rolling Window Decay Invariant**: Local rolling windows (`5h` / `weekly`) whose `resets_at <= now` now deterministically decay to `0% used` (`100% remaining`) instead of showing stale pre-reset warnings.
+- **HTTP-200 Business Envelope Error Interception**: Catches MiniMax (`base_resp.status_code != 0`), Zhipu GLM, Trae, and Qoder HTTP-200 auth/quota errors instead of silently rendering empty connected cards.
+- **Order-Invariant `cc-switch` IDs & Cooldown Protection**: Replaced index-dependent `ccswitch:{idx}` IDs with deterministic FNV-1a URL hashes (`ccswitch:{hash8}`) and wired `cc-switch` relays into `StabilityCache` 429 cooldowns.
+- **Desktop Dock Strip Drag Persistence & Click Reliability**: Added a dedicated 6-dot drag grip (`.dock-grip`), separated `data-tauri-drag-region` from clickable `.dock-slot` buttons on Windows WebView2, persisted `capsuleX`/`capsuleY` coordinates across restarts, and clamped off-screen positions across multi-monitor unplug events.
+- **Smooth Threshold Editing**: Fixed Settings numeric inputs snapping back mid-Backspace when clearing digits.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

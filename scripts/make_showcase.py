@@ -51,14 +51,14 @@ SHOWCASE_HTML = """<!doctype html>
     gap: 6px;
   }
   .h-dock-frame {
-    width: 438px;
+    width: 454px;
     height: 62px;
     border-radius: 14px;
     overflow: hidden;
     box-shadow: 0 16px 38px rgba(8, 12, 22, 0.36);
   }
   .h-dock-frame iframe {
-    width: 438px;
+    width: 454px;
     height: 62px;
     border: none;
     background: transparent;

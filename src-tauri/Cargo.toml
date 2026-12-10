@@ -1,6 +1,6 @@
 [package]
 name = "quotatray"
-version = "0.3.0"
+version = "0.3.1"
 description = "QuotaTray - fast, compact, silky-smooth local AI quota monitor for Windows"
 authors = ["QuotaTray contributors"]
 license = "MIT"

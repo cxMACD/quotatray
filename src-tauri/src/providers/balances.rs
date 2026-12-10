@@ -100,23 +100,21 @@ pub async fn fetch_siliconflow(ctx: &Ctx, key: &str, base_url: Option<&str>) -> 
 
 pub async fn fetch_newapi(ctx: &Ctx, base: &str, key: &str) -> Result<Fetched, FetchError> {
     let root = normalise_v1(base);
-    let sub = get(
-        ctx,
-        &format!("{root}/dashboard/billing/subscription"),
-        key,
-        "中转站额度接口",
-    )
-    .await?;
     let today = chrono::Utc::now().date_naive();
     let start = today - chrono::Duration::days(99);
+    let sub_url = format!("{root}/dashboard/billing/subscription");
     let usage_url = format!(
         "{root}/dashboard/billing/usage?start_date={}&end_date={}",
         start.format("%Y-%m-%d"),
         (today + chrono::Duration::days(1)).format("%Y-%m-%d")
     );
-    let usage = get(ctx, &usage_url, key, "中转站用量接口")
-        .await
-        .unwrap_or(Value::Null);
+    // Fetch subscription and 100-day usage concurrently in 1 RTT instead of 2 serial HTTP calls.
+    let (sub_res, usage_res) = tokio::join!(
+        get(ctx, &sub_url, key, "中转站额度接口"),
+        get(ctx, &usage_url, key, "中转站用量接口"),
+    );
+    let sub = sub_res?;
+    let usage = usage_res.unwrap_or(Value::Null);
     let windows = parse_newapi(&sub, &usage);
     if windows.is_empty() {
         return Err(FetchError::Failed("中转站响应未包含有效额度字段".into()));

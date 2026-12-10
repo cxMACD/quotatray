@@ -22,6 +22,12 @@ fn codex_home(ctx: &Ctx) -> PathBuf {
         .unwrap_or_else(|| ctx.home.join(".codex"))
 }
 
+/// Zero-network $O(1)$ 64 KB session tail reader (<1ms) used by `fetch_local_fast`.
+pub fn fetch_local_only(ctx: &Ctx) -> Option<Fetched> {
+    let home = codex_home(ctx);
+    latest_rate_limits_from_logs(&home.join("sessions")).ok().flatten()
+}
+
 pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
     let home = codex_home(ctx);
     if !home.exists() {

@@ -30,7 +30,7 @@ pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
             continue;
         }
         let Ok(body) = read_json(&path) else { continue };
-        let windows = parse_local_snapshot(&body);
+        let windows = parse_local_snapshot_at(&body, crate::model::now_ms());
         if !windows.is_empty() {
             let plan = body
                 .pointer("/quotas/tierLabel")
@@ -55,7 +55,13 @@ pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
     }
 }
 
+#[cfg(test)]
 pub fn parse_local_snapshot(body: &Value) -> Vec<QuotaWindow> {
+    // Use a fixed reference pre-reset timestamp for static unit-test fixtures
+    parse_local_snapshot_at(body, 1_796_000_000_000)
+}
+
+pub fn parse_local_snapshot_at(body: &Value, now_ms: i64) -> Vec<QuotaWindow> {
     let pools = body
         .pointer("/quotas/pools")
         .or_else(|| body.get("pools"))
@@ -89,8 +95,7 @@ pub fn parse_local_snapshot(body: &Value) -> Vec<QuotaWindow> {
                 .or_else(|| pool.get("reset5hMs").and_then(as_i64).map(epoch_to_ms));
             let detail = format_cycle_detail(&pool["cycle5h"]);
             windows.push(
-                QuotaWindow::percent(&format!("{name}:5h"), &format!("5h ({name})"), u5)
-                    .resets(reset)
+                QuotaWindow::percent_expiring(&format!("{name}:5h"), &format!("5h ({name})"), u5, reset, now_ms)
                     .window(Some(5 * 3600))
                     .with_detail(detail),
             );
@@ -120,8 +125,7 @@ pub fn parse_local_snapshot(body: &Value) -> Vec<QuotaWindow> {
                 .or_else(|| pool.get("resetWeeklyMs").and_then(as_i64).map(epoch_to_ms));
             let detail = format_cycle_detail(&pool["cycleWeekly"]);
             windows.push(
-                QuotaWindow::percent(&format!("{name}:weekly"), &format!("周限 ({name})"), uw)
-                    .resets(reset)
+                QuotaWindow::percent_expiring(&format!("{name}:weekly"), &format!("周限 ({name})"), uw, reset, now_ms)
                     .window(Some(7 * 86400))
                     .with_detail(detail),
             );
@@ -212,5 +216,26 @@ mod tests {
         assert_eq!(w[1].label, "周限 (Gemini)");
         assert_eq!(w[1].used_percent, Some(49.2));
         assert_eq!(w[1].detail.as_deref(), Some("481.6M ($158.12)"));
+    }
+
+    #[test]
+    fn decays_expired_antigravity_pool_to_zero() {
+        let snap = json!({
+            "quotas": {
+                "pools": [
+                    {
+                        "poolKey": "Gemini",
+                        "poolLabel": "Gemini",
+                        "usedPct": 92.5,
+                        "resetTime": "2026-12-10T01:00:00Z",
+                        "hasWeekly": false
+                    }
+                ]
+            }
+        });
+        let after_reset = crate::model::parse_rfc3339_ms("2026-12-10T03:00:00Z").unwrap();
+        let w = parse_local_snapshot_at(&snap, after_reset);
+        assert_eq!(w[0].used_percent, Some(0.0));
+        assert_eq!(w[0].resets_at, None);
     }
 }

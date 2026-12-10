@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 [![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078d4.svg)](#installation)
-[![Release: v0.3.0](https://img.shields.io/badge/Release-v0.3.0-10b981.svg)](CHANGELOG.md)
+[![Release: v0.3.1](https://img.shields.io/badge/Release-v0.3.1-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 
 **Fast, compact, frosted-glass local AI quota monitor for Windows (MIT).**
@@ -47,9 +47,9 @@ Download the latest release from [**GitHub Releases**](../../releases/latest):
 
 | Package | Size | Recommended For |
 |---|---|---|
-| `QuotaTray_0.3.0_x64-setup.exe` | ~5.1 MB | Standard Windows 10/11 desktop installation (NSIS) |
-| `QuotaTray_0.3.0_x64_portable.zip` | ~4.2 MB | Zero-install portable single `.exe` |
-| `QuotaTray_0.3.0_x64_en-US.msi` | ~6.4 MB | Enterprise / GPO MSI deployment |
+| `QuotaTray_0.3.1_x64-setup.exe` | ~5.1 MB | Standard Windows 10/11 desktop installation (NSIS) |
+| `QuotaTray_0.3.1_x64_portable.zip` | ~4.2 MB | Zero-install portable single `.exe` |
+| `QuotaTray_0.3.1_x64_en-US.msi` | ~6.4 MB | Enterprise / GPO MSI deployment |
 
 > Windows 10/11 includes the WebView2 runtime out of the box. Press **`Alt+Q`** anytime to summon or hide the frosted-glass quota popover.
 
@@ -57,7 +57,8 @@ Download the latest release from [**GitHub Releases**](../../releases/latest):
 
 ```powershell
 quotatray                 # Launch frosted-glass tray monitor & desktop dock strip
-quotatray status          # Print human-readable quota table in terminal
+quotatray status          # Full live quota table in terminal
+quotatray status --fast   # Instant (<15ms, >100x faster) zero-network local + hot-cache readout
 quotatray status --json   # Emit structured JSON for scripts / status bars
 ```
 

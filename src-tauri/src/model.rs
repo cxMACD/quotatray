@@ -28,6 +28,22 @@ impl QuotaWindow {
         }
     }
 
+    /// Invariant I6: For rolling quota windows read from local disk snapshots, if `resets_at <= now_ms`,
+    /// the quota cycle has already rolled over to 0% used (100% remaining).
+    pub fn percent_expiring(
+        id: &str,
+        label: &str,
+        used: f64,
+        resets_at: Option<i64>,
+        now_ms: i64,
+    ) -> Self {
+        if resets_at.is_some_and(|r| r > 0 && r <= now_ms) {
+            Self::percent(id, label, 0.0)
+        } else {
+            Self::percent(id, label, used).resets(resets_at.filter(|&r| r > now_ms))
+        }
+    }
+
     pub fn balance(id: &str, label: &str, detail: impl Into<String>) -> Self {
         Self {
             id: id.to_string(),
@@ -132,29 +148,184 @@ pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// Invariant I5: scrubs credential tokens (`sk-...`, JWTs `eyJ...`, `Bearer ...`, session cookies) from messages.
+/// Invariant I5: Context- & substring-aware credential scrubber.
+/// Redacts `sk-*`, GitHub PATs (`ghp_*`/`gho_*`/`ghu_*`/`ghs_*`/`github_pat_*`), `GOCSPX-*`,
+/// `freellmapi-*`, JWTs (`eyJ*.*.*`), `Bearer <tok>`, `Cloud-IDE-JWT <tok>`, and key-value secrets
+/// (`apiKey`, `api_key`, `access_token`, `refresh_token`, `client_secret`, `WorkosCursorSessionToken`, `token`)
+/// even when embedded inside JSON bodies, URL query parameters, or HTTP headers.
 pub fn redact_secrets(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for token in input.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
+    const PREFIXES: &[&str] = &[
+        "sk-",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "github_pat_",
+        "freellmapi-",
+        "GOCSPX-",
+        "xoxb-",
+        "xoxp-",
+    ];
+    const KV_KEYS: &[&str] = &[
+        "workoscursorsessiontoken",
+        "client_secret",
+        "clientsecret",
+        "refresh_token",
+        "refreshtoken",
+        "access_token",
+        "accesstoken",
+        "auth_token",
+        "authtoken",
+        "api_key",
+        "apikey",
+        "secret",
+        "token",
+    ];
+    const AUTH_SCHEMES: &[&str] = &["bearer ", "cloud-ide-jwt "];
+
+    fn is_tok_char(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'%')
+    }
+
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let lower = input.to_ascii_lowercase();
+    let lbytes = lower.as_bytes();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+
+    while i < len {
+        // 1. Auth schemes: `Bearer <secret>` or `Cloud-IDE-JWT <secret>`
+        let mut matched_scheme = None;
+        for scheme in AUTH_SCHEMES {
+            if lower[i..].starts_with(scheme) {
+                let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+                if prev_ok {
+                    matched_scheme = Some(scheme.len());
+                    break;
+                }
+            }
         }
-        let clean = token.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']'));
-        let lower = clean.to_ascii_lowercase();
-        let is_secret = clean.starts_with("sk-")
-            || clean.starts_with("eyJ") && clean.matches('.').count() >= 2
-            || clean.starts_with("gho_")
-            || clean.starts_with("ghu_")
-            || clean.starts_with("ghp_")
-            || clean.starts_with("freellmapi-")
-            || lower.contains("workoscursorsessiontoken=")
-            || lower.starts_with("access_token=")
-            || lower.starts_with("refresh_token=");
-        if is_secret {
-            out.push_str("[REDACTED]");
-        } else {
-            out.push_str(token);
+        if let Some(slen) = matched_scheme {
+            out.push_str(&input[i..i + slen]);
+            i += slen;
+            while i < len && bytes[i] == b' ' {
+                out.push(' ');
+                i += 1;
+            }
+            let start = i;
+            while i < len && is_tok_char(bytes[i]) {
+                i += 1;
+            }
+            if i > start {
+                out.push_str("[REDACTED]");
+            }
+            continue;
         }
+
+        // 2. Known token prefixes anywhere in string (`sk-...`, `ghp_...`, `github_pat_...`)
+        let mut matched_prefix = false;
+        for pref in PREFIXES {
+            if input[i..].starts_with(pref) {
+                let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+                if prev_ok {
+                    let mut end = i + pref.len();
+                    while end < len && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-')) {
+                        end += 1;
+                    }
+                    if end - i >= pref.len() + 4 {
+                        out.push_str("[REDACTED]");
+                        i = end;
+                        matched_prefix = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if matched_prefix {
+            continue;
+        }
+
+        // 3. JWT pattern `eyJ<base64url>.<base64url>.<sig>` anywhere in string
+        if input[i..].starts_with("eyJ") && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+            let mut end = i;
+            let mut dots = 0;
+            while end < len && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-' | b'.')) {
+                if bytes[end] == b'.' {
+                    dots += 1;
+                }
+                end += 1;
+            }
+            if dots >= 2 && end - i >= 14 {
+                out.push_str("[REDACTED]");
+                i = end;
+                continue;
+            }
+        }
+
+        // 4. Key-value secrets in URL query (`api_key=xxx`) or JSON (`"apiKey": "xxx"`)
+        let mut matched_kv = false;
+        for key in KV_KEYS {
+            if lbytes[i..].starts_with(key.as_bytes()) {
+                let prev_ok = i == 0 || !lbytes[i - 1].is_ascii_alphanumeric();
+                let mut p = i + key.len();
+                if !prev_ok || (p < len && lbytes[p].is_ascii_alphanumeric()) {
+                    continue;
+                }
+                // Optional closing quote + whitespace + `=` or `:` + whitespace + optional opening quote
+                let mut sep_end = p;
+                if sep_end < len && matches!(bytes[sep_end], b'"' | b'\'') {
+                    sep_end += 1;
+                }
+                while sep_end < len && bytes[sep_end] == b' ' {
+                    sep_end += 1;
+                }
+                if sep_end < len && matches!(bytes[sep_end], b'=' | b':') {
+                    sep_end += 1;
+                    while sep_end < len && bytes[sep_end] == b' ' {
+                        sep_end += 1;
+                    }
+                    let quote = if sep_end < len && matches!(bytes[sep_end], b'"' | b'\'') {
+                        let q = bytes[sep_end];
+                        sep_end += 1;
+                        Some(q)
+                    } else {
+                        None
+                    };
+                    let val_start = sep_end;
+                    if let Some(q) = quote {
+                        while sep_end < len && bytes[sep_end] != q {
+                            sep_end += 1;
+                        }
+                    } else {
+                        while sep_end < len
+                            && !matches!(
+                                bytes[sep_end],
+                                b'&' | b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b',' | b';' | b'}' | b')'
+                            )
+                        {
+                            sep_end += 1;
+                        }
+                    }
+                    if sep_end > val_start {
+                        out.push_str(&input[i..val_start]);
+                        out.push_str("[REDACTED]");
+                        i = sep_end;
+                        matched_kv = true;
+                        break;
+                    }
+                }
+                let _ = &mut p;
+            }
+        }
+        if matched_kv {
+            continue;
+        }
+
+        // Advance by one full UTF-8 character safely (never slice mid-codepoint!)
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
@@ -250,19 +421,32 @@ mod tests {
         }
 
         #[test]
-        fn redact_never_leaks_sk_or_jwt(
-            prefix in "[a-zA-Z0-9_]{0,12}",
+        fn redact_never_leaks_sk_or_jwt_in_any_context(
+            prefix in "[a-zA-Z0-9_\u{4e00}-\u{9fa5}]{0,12}",
             secret in "[a-zA-Z0-9_-]{16,40}",
-            suffix in "[a-zA-Z0-9_]{0,12}"
+            suffix in "[a-zA-Z0-9_\u{4e00}-\u{9fa5}]{0,12}"
         ) {
-            let msg = format!("{prefix} sk-{secret} eyJhbGci.{secret}.sig ghp_{secret} {suffix}");
+            let msg = format!(
+                "{prefix} {{\"apiKey\":\"sk-{secret}\"}} ?access_token={secret}&g=ghp_{secret} Authorization: Bearer {secret} jwt=eyJhbGci.{secret}.sig {suffix}"
+            );
             let scrubbed = redact_secrets(&msg);
-            let sk = format!("sk-{secret}");
-            let jwt = format!("eyJhbGci.{secret}");
-            let ghp = format!("ghp_{secret}");
-            prop_assert!(!scrubbed.contains(&sk));
-            prop_assert!(!scrubbed.contains(&jwt));
-            prop_assert!(!scrubbed.contains(&ghp));
+            prop_assert!(!scrubbed.contains(&secret), "Leaked secret in: {scrubbed}");
+        }
+
+        #[test]
+        fn expired_rolling_windows_always_decay_to_zero(
+            used in 0.1f64..100.0,
+            now in 1_800_000_000_000i64..2_000_000_000_000i64,
+            past_delta in 0i64..86_400_000i64,
+            future_delta in 1i64..86_400_000i64,
+        ) {
+            let expired = QuotaWindow::percent_expiring("5h", "5h", used, Some(now - past_delta), now);
+            prop_assert_eq!(expired.used_percent, Some(0.0));
+            prop_assert_eq!(expired.resets_at, None);
+
+            let active = QuotaWindow::percent_expiring("5h", "5h", used, Some(now + future_delta), now);
+            prop_assert!((active.used_percent.unwrap() - used).abs() < 1e-9);
+            prop_assert_eq!(active.resets_at, Some(now + future_delta));
         }
     }
 
@@ -273,5 +457,23 @@ mod tests {
             parse_rfc3339_ms("2026-01-01T08:00:00+08:00")
         );
         assert!(parse_rfc3339_ms("nope").is_none());
+    }
+
+    #[test]
+    fn redacts_embedded_json_url_and_bearer_secrets() {
+        let json_leak = r#"upstream 401: {"apiKey":"sk-proj-1234567890abcdef"}"#;
+        let url_leak = "GET https://relay.example.com/v1/usage?api_key=sk-9876543210fedcba&x=1 failed";
+        let bearer_leak = "header Authorization: Bearer pat_secret_token_99887766 rejected";
+        let gh_leak = "token=github_pat_11AABB_secret9988776655";
+
+        for sample in [json_leak, url_leak, bearer_leak, gh_leak] {
+            let clean = redact_secrets(sample);
+            assert!(
+                !clean.contains("1234567890")
+                    && !clean.contains("9876543210")
+                    && !clean.contains("99887766"),
+                "Secret leaked in: {clean}"
+            );
+        }
     }
 }

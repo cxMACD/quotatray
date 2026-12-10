@@ -3,7 +3,7 @@
 //! 1. With a configured Qoder PAT / Session token, queries `big_model_credits` for exact Credits usage.
 //! 2. Without a token, detects local `.qoder` / `.qoder-cn` login status cleanly.
 
-use super::{as_f64, as_i64, check_status, read_json, Ctx};
+use super::{as_f64, as_i64, check_envelope_error, check_status, read_json, Ctx};
 use crate::model::{epoch_to_ms, parse_rfc3339_ms, FetchError, Fetched, QuotaWindow};
 use serde_json::Value;
 
@@ -53,6 +53,7 @@ async fn fetch_credits_api(ctx: &Ctx, token: &str, region: &str) -> Result<Fetch
     }
     let resp = req.send().await?;
     let body: Value = check_status(resp, "Qoder Credits 接口").await?.json().await?;
+    check_envelope_error(&body, "Qoder")?;
     let mut f = parse_credits(&body);
     f.source = format!("{base} big_model_credits");
     Ok(f)

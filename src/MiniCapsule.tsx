@@ -92,8 +92,8 @@ export function MiniCapsule({
 
   useEffect(() => {
     if (!inTauri) return;
-    const width = isVertical ? 68 : count * 58 + 78;
-    const height = isVertical ? count * 64 + 80 : 62;
+    const width = isVertical ? 68 : count * 56 + 94;
+    const height = isVertical ? count * 62 + 96 : 62;
     invoke("resize_capsule", { width, height }).catch(() => {});
   }, [inTauri, isVertical, count]);
 
@@ -132,21 +132,32 @@ export function MiniCapsule({
       }}
       data-tauri-drag-region
     >
-      <div className="dock-slots" data-tauri-drag-region>
+      <div className="dock-grip" title={t.dockDragTip} data-tauri-drag-region>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+          <circle cx="3" cy="2" r="1" />
+          <circle cx="7" cy="2" r="1" />
+          <circle cx="3" cy="5" r="1" />
+          <circle cx="7" cy="5" r="1" />
+          <circle cx="3" cy="8" r="1" />
+          <circle cx="7" cy="8" r="1" />
+        </svg>
+      </div>
+
+      <div className="dock-slots">
         {slots.length === 0 ? (
-          <div className="dock-slot" onClick={openPopover} title={t.dockOpenQuotaTray}>
+          <button type="button" className="dock-slot" onClick={openPopover} title={t.dockOpenQuotaTray}>
             <BrandIcon id="antigravity" name="Antigravity" size={26} />
             <span className="dock-pct">--</span>
             <div className="dock-bar"><div className="dock-bar-fill ok" style={{ width: "100%" }} /></div>
-          </div>
+          </button>
         ) : (
           slots.map((slot) => (
-            <div
+            <button
+              type="button"
               key={slot.id}
               className="dock-slot"
               onClick={openPopover}
               title={t.dockSlotTip(slot.name, config.displayMode === "remaining", slot.badgeText)}
-              data-tauri-drag-region
             >
               <BrandIcon id={slot.id} name={slot.rawName} size={26} />
               <span className={`dock-pct ${slot.lv}`}>{slot.badgeText}</span>
@@ -156,7 +167,7 @@ export function MiniCapsule({
                   style={{ width: `${Math.max(8, Math.min(100, slot.barPct))}%` }}
                 />
               </div>
-            </div>
+            </button>
           ))
         )}
       </div>

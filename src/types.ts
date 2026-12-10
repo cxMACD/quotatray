@@ -66,6 +66,8 @@ export interface Config {
   showCapsule: boolean;
   capsuleOrientation: CapsuleOrientation;
   capsuleGhost: boolean;
+  capsuleX?: number | null;
+  capsuleY?: number | null;
   hotkey: string;
   autoDiscover: boolean;
   disabled: string[];

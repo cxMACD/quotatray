@@ -60,6 +60,17 @@ impl StabilityCache {
         v
     }
 
+    pub fn update_healthy_direct(&mut self, mut snap: ProviderSnapshot) {
+        if snap.status == ProviderStatus::Ok {
+            self.backoff.remove(&snap.id);
+            snap.stale = false;
+            snap.stale_reason = None;
+            if self.healthy.len() < MAX_CACHED_PROVIDERS || self.healthy.contains_key(&snap.id) {
+                self.healthy.insert(snap.id.clone(), snap);
+            }
+        }
+    }
+
     /// Returns `Some(cached)` if the provider is currently in rate-limit / backoff cooldown and
     /// should NOT hit the network on this tick.
     pub fn check_cooldown(&self, id: &str, force_manual: bool, now: i64) -> Option<ProviderSnapshot> {

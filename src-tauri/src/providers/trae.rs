@@ -4,7 +4,7 @@
 //!    for real-time Pro Fast Requests and Extra Package quotas.
 //! 2. Otherwise reads Trae's local `storage.json` (`iCubeServerData://icube.cloudide`) zero-config.
 
-use super::{as_f64, as_i64, check_status, read_json, Ctx};
+use super::{as_f64, as_i64, check_envelope_error, check_status, read_json, Ctx};
 use crate::model::{epoch_to_ms, FetchError, Fetched, QuotaWindow};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -72,6 +72,7 @@ async fn fetch_entitlement_api(ctx: &Ctx, token: &str, region: &str) -> Result<F
         .send()
         .await?;
     let body: Value = check_status(resp, "Trae 额度接口").await?.json().await?;
+    check_envelope_error(&body, "Trae")?;
     let mut f = parse_entitlement_api(&body);
     f.source = format!("{base} entitlement");
     Ok(f)

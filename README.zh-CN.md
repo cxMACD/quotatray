@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 [![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078d4.svg)](#安装与下载)
-[![Release: v0.3.0](https://img.shields.io/badge/Release-v0.3.0-10b981.svg)](CHANGELOG.md)
+[![Release: v0.3.1](https://img.shields.io/badge/Release-v0.3.1-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 
 **及时 · 小巧 · 丝滑 · 久跑不死的 Windows 毛玻璃本地 AI 额度监控器（MIT 开源）。**
@@ -45,9 +45,9 @@
 
 | 安装包格式 | 体积 | 适用场景 |
 |---|---|---|
-| `QuotaTray_0.3.0_x64-setup.exe` | ~5.1 MB | 标准向导安装版（推荐日常桌面使用） |
-| `QuotaTray_0.3.0_x64_portable.zip` | ~4.2 MB | 免安装绿色单文件便携版（解压即用） |
-| `QuotaTray_0.3.0_x64_en-US.msi` | ~6.4 MB | 企业级 MSI 部署安装包 |
+| `QuotaTray_0.3.1_x64-setup.exe` | ~5.1 MB | 标准向导安装版（推荐日常桌面使用） |
+| `QuotaTray_0.3.1_x64_portable.zip` | ~4.2 MB | 免安装绿色单文件便携版（解压即用） |
+| `QuotaTray_0.3.1_x64_en-US.msi` | ~6.4 MB | 企业级 MSI 部署安装包 |
 
 > 启动后自动常驻系统托盘与桌面多图标防挡胶囊条，随时按 **`Alt+Q`** 一键呼出/收起额度面板。
 
@@ -55,7 +55,8 @@
 
 ```powershell
 quotatray                 # 启动毛玻璃托盘监控与多图标桌面胶囊条
-quotatray status          # 在终端打印当前所有渠道额度表
+quotatray status          # 在终端打印当前所有渠道实时额度表
+quotatray status --fast   # 零网络毫秒级 (<15ms, 提速 100x+) 直出本地快照与热缓存
 quotatray status --json   # 输出 JSON 供脚本或状态栏调用
 ```
 

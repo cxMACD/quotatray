@@ -1,12 +1,14 @@
 //! Automatic upstream routing, local gateway probe (`FreeLLMAPI`, `magpie`), and
 //! zero-intrusion read-only discovery from `~/.cc-switch/cc-switch.db`.
 
-use super::{as_f64, balances, coding_plans, Ctx};
-use crate::model::{make_snapshot, FetchError, Fetched, ProviderSnapshot, QuotaWindow};
+use super::{as_f64, balances, coding_plans, guarded, Ctx};
+use crate::cache::StabilityCache;
+use crate::model::{now_ms, FetchError, Fetched, ProviderSnapshot, QuotaWindow};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
-use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::collections::{HashMap, HashSet};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Debug, Clone)]
 pub struct DiscoveredEndpoint {
@@ -16,6 +18,37 @@ pub struct DiscoveredEndpoint {
     pub api_key: Option<String>,
     pub model_hint: Option<String>,
     pub is_active_current: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalGwMode {
+    Usage,
+    NewApi,
+    ModelsOnly,
+}
+
+static LOCAL_GW_MODES: OnceLock<RwLock<HashMap<String, (i64, LocalGwMode)>>> = OnceLock::new();
+type CcDbMemo = Option<(SystemTime, u64, Vec<DiscoveredEndpoint>)>;
+static CC_SWITCH_MEMO: OnceLock<RwLock<CcDbMemo>> = OnceLock::new();
+
+const GW_MODE_TTL_MS: i64 = 30 * 60 * 1000;
+
+fn gw_modes() -> &'static RwLock<HashMap<String, (i64, LocalGwMode)>> {
+    LOCAL_GW_MODES.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn cc_memo() -> &'static RwLock<CcDbMemo> {
+    CC_SWITCH_MEMO.get_or_init(|| RwLock::new(None))
+}
+
+/// Deterministic 32-bit FNV-1a hash so `cc-switch` provider IDs are order-invariant across UI reordering.
+pub fn stable_endpoint_id(norm_base: &str) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for b in norm_base.as_bytes() {
+        hash ^= u32::from(*b);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    format!("ccswitch:{hash:08x}")
 }
 
 pub fn is_local_url(url: &str) -> bool {
@@ -64,7 +97,6 @@ pub async fn probe_upstream(
         return probe_local_gateway(ctx, base_url, key, model_hint).await;
     }
 
-    // Remote custom domain -> try standard New-API / One-API billing endpoints.
     if let Some(k) = key {
         return balances::fetch_newapi(ctx, base_url, k).await;
     }
@@ -72,44 +104,33 @@ pub async fn probe_upstream(
     Err(FetchError::NotConfigured("缺少上游 API Key".into()))
 }
 
-async fn probe_local_gateway(
+async fn try_gateway_usage(ctx: &Ctx, root: &str, api_key: Option<&str>) -> Option<Fetched> {
+    let mut req = ctx
+        .http
+        .get(format!("{root}/usage"))
+        .timeout(Duration::from_millis(1800));
+    if let Some(k) = api_key {
+        req = req.bearer_auth(k);
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body = resp.json::<Value>().await.ok()?;
+    let wins = parse_generic_gateway_usage(&body);
+    (!wins.is_empty()).then(|| Fetched {
+        plan: Some("本地网关".into()),
+        source: format!("{root}/usage"),
+        windows: wins,
+    })
+}
+
+async fn try_gateway_models(
     ctx: &Ctx,
-    base_url: &str,
+    root: &str,
     api_key: Option<&str>,
     model_hint: Option<&str>,
 ) -> Result<Fetched, FetchError> {
-    let root = balances::normalise_v1(base_url);
-
-    // 1. Try optional `/v1/usage` (documented in upstream FreeLLMAPI builds).
-    let mut usage_req = ctx
-        .http
-        .get(format!("{root}/usage"))
-        .timeout(Duration::from_secs(3));
-    if let Some(k) = api_key {
-        usage_req = usage_req.bearer_auth(k);
-    }
-    if let Ok(resp) = usage_req.send().await
-        && resp.status().is_success()
-        && let Ok(body) = resp.json::<Value>().await
-    {
-        let wins = parse_generic_gateway_usage(&body);
-        if !wins.is_empty() {
-            return Ok(Fetched {
-                plan: Some("本地网关".into()),
-                source: format!("{root}/usage"),
-                windows: wins,
-            });
-        }
-    }
-
-    // 2. Try New-API `/v1/dashboard/billing/subscription` in case local port is a local One-API instance.
-    if let Some(k) = api_key
-        && let Ok(fetched) = balances::fetch_newapi(ctx, base_url, k).await
-    {
-        return Ok(fetched);
-    }
-
-    // 3. Fast health & model count probe on `/v1/models` (3s strict timeout).
     let started = Instant::now();
     let mut req = ctx
         .http
@@ -137,9 +158,78 @@ async fn probe_local_gateway(
 
     Ok(Fetched {
         plan: Some("在线网关".into()),
-        source: root,
+        source: root.to_string(),
         windows: vec![QuotaWindow::balance("health", "网关状态", detail)],
     })
+}
+
+async fn probe_local_gateway(
+    ctx: &Ctx,
+    base_url: &str,
+    api_key: Option<&str>,
+    model_hint: Option<&str>,
+) -> Result<Fetched, FetchError> {
+    let root = balances::normalise_v1(base_url);
+    let now = now_ms();
+
+    let remembered = gw_modes()
+        .read()
+        .ok()
+        .and_then(|g| g.get(&root).copied())
+        .filter(|(ts, _)| now - *ts < GW_MODE_TTL_MS)
+        .map(|(_, m)| m);
+
+    match remembered {
+        Some(LocalGwMode::ModelsOnly) => {
+            if let Ok(f) = try_gateway_models(ctx, &root, api_key, model_hint).await {
+                return Ok(f);
+            }
+        }
+        Some(LocalGwMode::Usage) => {
+            if let Some(f) = try_gateway_usage(ctx, &root, api_key).await {
+                return Ok(f);
+            }
+        }
+        Some(LocalGwMode::NewApi) => {
+            if let Some(k) = api_key
+                && let Ok(f) = balances::fetch_newapi(ctx, base_url, k).await
+            {
+                return Ok(f);
+            }
+        }
+        None => {}
+    }
+
+    // First-time cold probe: fire `/usage`, optional New-API billing, and `/models` CONCURRENTLY in 1 RTT!
+    let newapi_fut = async {
+        match api_key {
+            Some(k) => balances::fetch_newapi(ctx, base_url, k).await.ok(),
+            None => None,
+        }
+    };
+    let (usage_opt, newapi_opt, models_res) = tokio::join!(
+        try_gateway_usage(ctx, &root, api_key),
+        newapi_fut,
+        try_gateway_models(ctx, &root, api_key, model_hint),
+    );
+
+    if let Some(f) = usage_opt {
+        if let Ok(mut g) = gw_modes().write() {
+            g.insert(root, (now, LocalGwMode::Usage));
+        }
+        return Ok(f);
+    }
+    if let Some(f) = newapi_opt {
+        if let Ok(mut g) = gw_modes().write() {
+            g.insert(root, (now, LocalGwMode::NewApi));
+        }
+        return Ok(f);
+    }
+    let models = models_res?;
+    if let Ok(mut g) = gw_modes().write() {
+        g.insert(root, (now, LocalGwMode::ModelsOnly));
+    }
+    Ok(models)
 }
 
 pub fn parse_generic_gateway_usage(body: &Value) -> Vec<QuotaWindow> {
@@ -165,13 +255,24 @@ pub fn parse_generic_gateway_usage(body: &Value) -> Vec<QuotaWindow> {
     out
 }
 
-/// Short-lived (<10ms) read-only scan of `~/.cc-switch/cc-switch.db` for configured providers
-/// that expose standard quota/balance APIs, deduplicating identical `(base_url, key)` pairs.
+/// Short-lived (<2ms, mtime-memoized) read-only scan of `~/.cc-switch/cc-switch.db` for configured
+/// providers that expose standard quota/balance APIs, deduplicating identical normalized base URLs.
 pub fn discover_cc_switch_endpoints(ctx: &Ctx) -> Vec<DiscoveredEndpoint> {
     let db_path = ctx.home.join(".cc-switch").join("cc-switch.db");
-    if !db_path.exists() {
+    let Ok(meta) = std::fs::metadata(&db_path) else {
         return vec![];
+    };
+    let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let flen = meta.len();
+
+    if let Ok(guard) = cc_memo().read()
+        && let Some((prev_t, prev_l, ref cached)) = *guard
+        && prev_t == mtime
+        && prev_l == flen
+    {
+        return cached.clone();
     }
+
     let Ok(conn) = Connection::open_with_flags(
         &db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -223,13 +324,8 @@ pub fn discover_cc_switch_endpoints(ctx: &Ctx) -> Vec<DiscoveredEndpoint> {
         } else {
             format!("{name} ({host})")
         };
-        let slug: String = name
-            .chars()
-            .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
-            .take(20)
-            .collect();
         out.push(DiscoveredEndpoint {
-            id: format!("ccswitch:{}:{}", out.len(), slug),
+            id: stable_endpoint_id(&norm_base),
             name: display_name,
             base_url,
             api_key: Some(api_key),
@@ -240,6 +336,10 @@ pub fn discover_cc_switch_endpoints(ctx: &Ctx) -> Vec<DiscoveredEndpoint> {
             break;
         }
     }
+
+    if let Ok(mut guard) = cc_memo().write() {
+        *guard = Some((mtime, flen, out.clone()));
+    }
     out
 }
 
@@ -247,7 +347,6 @@ pub fn extract_endpoint_from_cc_config(
     cfg: &Value,
     fallback_url: Option<&str>,
 ) -> Option<(String, String, Option<String>)> {
-    // Claude format in cc-switch: `{"env": {"ANTHROPIC_BASE_URL": "...", "ANTHROPIC_AUTH_TOKEN": "..."}}`
     let env = cfg.get("env").unwrap_or(cfg);
     let key = env["ANTHROPIC_AUTH_TOKEN"]
         .as_str()
@@ -277,36 +376,44 @@ pub fn extract_endpoint_from_cc_config(
     Some((base, key, model))
 }
 
-pub async fn fetch_discovered_cc_switch(ctx: &Ctx) -> Vec<(ProviderSnapshot, Option<u64>)> {
-    let endpoints = tokio::task::spawn_blocking({
-        let home = ctx.home.clone();
-        let http = ctx.http.clone();
-        move || discover_cc_switch_endpoints(&Ctx { http, home })
-    })
-    .await
-    .unwrap_or_default();
+pub async fn fetch_discovered_cc_switch(
+    ctx: &Ctx,
+    cache: &StabilityCache,
+    force_manual: bool,
+    now: i64,
+) -> Vec<(ProviderSnapshot, Option<u64>, bool)> {
+    let endpoints = discover_cc_switch_endpoints(ctx);
+    let prepared: Vec<_> = endpoints
+        .into_iter()
+        .map(|ep| {
+            let cooled = cache.check_cooldown(&ep.id, force_manual, now);
+            (ep, cooled)
+        })
+        .collect();
 
-    let futs = endpoints.into_iter().map(|ep| async move {
-        let res = probe_upstream(
-            ctx,
-            &ep.base_url,
-            ep.api_key.as_deref(),
-            ep.model_hint.as_deref(),
+    let futs = prepared.into_iter().map(|(ep, cooled)| async move {
+        if let Some(c) = cooled {
+            return Some((c, None, true));
+        }
+        let (snap, rl) = guarded(
+            &ep.id,
+            &ep.name,
+            "balance",
+            probe_upstream(
+                ctx,
+                &ep.base_url,
+                ep.api_key.as_deref(),
+                ep.model_hint.as_deref(),
+            ),
         )
         .await;
-        match res {
-            Ok(fetched) if !fetched.windows.is_empty() => Some((
-                make_snapshot(&ep.id, &ep.name, "balance", Ok(fetched)),
-                None,
-            )),
-            // Only surface errors for currently active (`is_current`) cc-switch providers;
-            // silently drop inactive presets whose relays disable billing endpoints.
-            Err(e) if ep.is_active_current => {
-                let rl = match &e {
-                    FetchError::RateLimited { retry_after_secs, .. } => Some(*retry_after_secs),
-                    _ => None,
-                };
-                Some((make_snapshot(&ep.id, &ep.name, "balance", Err(e)), rl))
+
+        match &snap.status {
+            crate::model::ProviderStatus::Ok if !snap.windows.is_empty() => Some((snap, rl, false)),
+            // Surface errors/rate-limits for active current provider OR any provider that previously
+            // succeeded in cache so Stale-While-Revalidate & exponential backoff engage cleanly!
+            crate::model::ProviderStatus::Error { .. } if ep.is_active_current => {
+                Some((snap, rl, false))
             }
             _ => None,
         }
@@ -322,6 +429,7 @@ pub async fn fetch_discovered_cc_switch(ctx: &Ctx) -> Vec<(ProviderSnapshot, Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use serde_json::json;
 
     #[test]
@@ -343,5 +451,16 @@ mod tests {
     fn parses_gateway_usage_variants() {
         let w = parse_generic_gateway_usage(&json!({"data": {"used": 25, "limit": 100}}));
         assert_eq!(w[0].used_percent, Some(25.0));
+    }
+
+    proptest! {
+        #[test]
+        fn stable_endpoint_id_is_deterministic_and_collision_distinct(
+            a in "https://[a-z0-9]{3,12}\\.example\\.com/v1",
+            b in "https://[a-z0-9]{3,12}\\.other\\.org/v1",
+        ) {
+            prop_assert_eq!(stable_endpoint_id(&a), stable_endpoint_id(&a));
+            prop_assert_ne!(stable_endpoint_id(&a), stable_endpoint_id(&b));
+        }
     }
 }

@@ -4,11 +4,26 @@
 //! then `gh auth token`.
 
 use super::{as_f64, check_status, read_json, Ctx};
-use crate::model::{parse_rfc3339_ms, FetchError, Fetched, QuotaWindow};
+use crate::model::{now_ms, parse_rfc3339_ms, FetchError, Fetched, QuotaWindow};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::{OnceLock, RwLock};
 
 const USER_URL: &str = "https://api.github.com/copilot_internal/user";
+const GH_TOKEN_TTL_MS: i64 = 15 * 60 * 1000;
+
+type GhTokenMemo = Option<(i64, Option<String>)>;
+static GH_TOKEN_CACHE: OnceLock<RwLock<GhTokenMemo>> = OnceLock::new();
+
+fn gh_cache() -> &'static RwLock<GhTokenMemo> {
+    GH_TOKEN_CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn invalidate_gh_token_cache() {
+    if let Ok(mut guard) = gh_cache().write() {
+        *guard = None;
+    }
+}
 
 fn copilot_dirs(ctx: &Ctx) -> Vec<PathBuf> {
     let mut v = vec![];
@@ -52,11 +67,26 @@ fn token_from_gh() -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
+fn token_from_gh_cached() -> Option<String> {
+    let now = now_ms();
+    if let Ok(guard) = gh_cache().read()
+        && let Some((ts, ref cached)) = *guard
+        && now - ts < GH_TOKEN_TTL_MS
+    {
+        return cached.clone();
+    }
+    let fresh = token_from_gh();
+    if let Ok(mut guard) = gh_cache().write() {
+        *guard = Some((now, fresh.clone()));
+    }
+    fresh
+}
+
 pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
-    let (token, source) = match token_from_plugin_files(ctx) {
-        Some(t) => (t, "Copilot 插件登录"),
-        None => match tokio::task::spawn_blocking(token_from_gh).await.ok().flatten() {
-            Some(t) => (t, "gh CLI 登录"),
+    let (token, source, from_gh) = match token_from_plugin_files(ctx) {
+        Some(t) => (t, "Copilot 插件登录", false),
+        None => match tokio::task::spawn_blocking(token_from_gh_cached).await.ok().flatten() {
+            Some(t) => (t, "gh CLI 登录", true),
             None => {
                 return Err(FetchError::NotConfigured(
                     "未找到 GitHub 登录：在 VS Code 登录 Copilot，或运行 gh auth login".into(),
@@ -73,6 +103,14 @@ pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
         .header("X-GitHub-Api-Version", "2025-04-01")
         .send()
         .await?;
+    if resp.status().as_u16() == 401 && from_gh {
+        invalidate_gh_token_cache();
+    }
+    if resp.status().as_u16() == 404 || resp.status().as_u16() == 403 {
+        return Err(FetchError::NotConfigured(
+            "当前 GitHub 账号未开通 GitHub Copilot 订阅".into(),
+        ));
+    }
     let body: Value = check_status(resp, "Copilot 用户接口").await?.json().await?;
     let mut f = parse_user(&body);
     f.source = format!("api.github.com copilot_internal（{source}）");

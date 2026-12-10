@@ -53,8 +53,8 @@ pub fn ingest_statusline_stdin() -> i32 {
     0
 }
 
-pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
-    // 1. Fresh zero-network statusLine snapshot
+/// Zero-network local statusLine reader (<1ms) used by both `fetch` and `fetch_local_fast`.
+pub fn fetch_local_only() -> Option<Fetched> {
     let sl_path = claude_statusline_cache_path();
     if sl_path.exists()
         && let Ok(cached) = read_json(&sl_path)
@@ -67,12 +67,20 @@ pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
                 .pointer("/payload/model/display_name")
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            return Ok(Fetched {
+            return Some(Fetched {
                 plan: model.or_else(|| Some("Pro / Max".into())),
                 source: "Claude Code statusLine 实时推送".into(),
                 windows: wins,
             });
         }
+    }
+    None
+}
+
+pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
+    // 1. Fresh zero-network statusLine snapshot
+    if let Some(f) = fetch_local_only() {
+        return Ok(f);
     }
 
     let dir = claude_dir(ctx);

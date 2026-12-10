@@ -32,8 +32,11 @@ struct AppState {
     cache: Mutex<cache::StabilityCache>,
     alerts: Mutex<alerts::AlertTracker>,
     wake: Notify,
+    local_wake: Notify,
     refreshing: Mutex<()>,
     pinned: AtomicBool,
+    capsule_pos: std::sync::Mutex<Option<(i32, i32)>>,
+    capsule_move_seq: AtomicI64,
     last_refresh_ms: AtomicI64,
     last_hide_ms: AtomicI64,
 }
@@ -61,11 +64,17 @@ fn get_config() -> Result<config::Config, String> {
 fn save_config(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
-    cfg: config::Config,
+    mut cfg: config::Config,
 ) -> Result<(), String> {
+    if let Ok(guard) = state.capsule_pos.lock()
+        && let Some((cx, cy)) = *guard
+    {
+        cfg.capsule_x = Some(cx);
+        cfg.capsule_y = Some(cy);
+    }
     config::save(&cfg)?;
     state.pinned.store(cfg.pinned, Ordering::Relaxed);
-    sync_capsule_window(&app, cfg.show_capsule);
+    sync_capsule_window(&app, cfg.show_capsule, cfg.capsule_x, cfg.capsule_y);
     register_hotkey(&app, &cfg.hotkey);
     update_tray_menu(&app, cfg.is_en());
     let _ = app.emit("config-updated", &cfg);
@@ -189,6 +198,34 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
     let _ = app.emit("quota-updated", &snaps);
 }
 
+/// Fast-tier local-only refresh (`< 2 ms`, zero network I/O) triggered when watched local files change.
+async fn refresh_local(app: &AppHandle, state: &Arc<AppState>) {
+    let _guard = state.refreshing.lock().await;
+    let cfg = config::load().unwrap_or_default();
+    let snaps = {
+        let mut cache_guard = state.cache.lock().await;
+        providers::fetch_local_fast(&state.ctx, &cfg, &mut cache_guard).await
+    };
+    let is_en = cfg.is_en();
+    let fired = state.alerts.lock().await.evaluate_localized(
+        &snaps,
+        cfg.warn_percent,
+        cfg.critical_percent,
+        is_en,
+    );
+    for a in fired {
+        let _ = app
+            .notification()
+            .builder()
+            .title(&a.title)
+            .body(&a.body)
+            .show();
+    }
+    update_tray(app, &snaps, cfg.warn_percent, cfg.critical_percent, is_en);
+    *state.snaps.lock().await = snaps.clone();
+    let _ = app.emit("quota-updated", &snaps);
+}
+
 fn update_tray(
     app: &AppHandle,
     snaps: &[ProviderSnapshot],
@@ -225,28 +262,63 @@ fn ensure_main_window(app: &AppHandle) -> Option<WebviewWindow> {
         .ok()
 }
 
-fn sync_capsule_window(app: &AppHandle, show: bool) {
+fn is_point_on_any_monitor(w: &WebviewWindow, x: i32, y: i32) -> bool {
+    let Ok(mons) = w.available_monitors() else {
+        return true;
+    };
+    if mons.is_empty() {
+        return true;
+    }
+    let probe_x = x + 28;
+    let probe_y = y + 24;
+    mons.into_iter().any(|m| {
+        let a = m.work_area();
+        let right = a.position.x + a.size.width as i32;
+        let bottom = a.position.y + a.size.height as i32;
+        probe_x >= a.position.x && probe_x <= right && probe_y >= a.position.y && probe_y <= bottom
+    })
+}
+
+fn sync_capsule_window(
+    app: &AppHandle,
+    show: bool,
+    saved_x: Option<i32>,
+    saved_y: Option<i32>,
+) {
     if show {
-        let win = match app.get_webview_window("capsule") {
-            Some(w) => Some(w),
-            None => WebviewWindowBuilder::new(
-                app,
-                "capsule",
-                WebviewUrl::App("index.html?view=capsule".into()),
-            )
-            .title("QuotaTray Capsule")
-            .inner_size(CAPSULE_W, CAPSULE_H)
-            .decorations(false)
-            .transparent(true)
-            .resizable(false)
-            .skip_taskbar(true)
-            .always_on_top(true)
-            .visible(false)
-            .build()
-            .ok(),
-        };
-        if let Some(w) = win {
-            position_capsule_top_right(&w);
+        if let Some(existing) = app.get_webview_window("capsule") {
+            // Never teleport an already-existing dragged capsule unless its monitor was unplugged!
+            if let Ok(pos) = existing.outer_position()
+                && !is_point_on_any_monitor(&existing, pos.x, pos.y)
+            {
+                position_capsule_top_right(&existing);
+            }
+            let _ = existing.show();
+            return;
+        }
+
+        if let Ok(w) = WebviewWindowBuilder::new(
+            app,
+            "capsule",
+            WebviewUrl::App("index.html?view=capsule".into()),
+        )
+        .title("QuotaTray Capsule")
+        .inner_size(CAPSULE_W, CAPSULE_H)
+        .decorations(false)
+        .transparent(true)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .visible(false)
+        .build()
+        {
+            if let (Some(sx), Some(sy)) = (saved_x, saved_y)
+                && is_point_on_any_monitor(&w, sx, sy)
+            {
+                let _ = w.set_position(Position::Physical(PhysicalPosition::new(sx, sy)));
+            } else {
+                position_capsule_top_right(&w);
+            }
             let _ = w.show();
         }
     } else if let Some(w) = app.get_webview_window("capsule") {
@@ -394,7 +466,7 @@ fn build_tray(app: &AppHandle, is_en: bool) -> tauri::Result<()> {
                 if let Ok(mut cfg) = config::load() {
                     cfg.show_capsule = !cfg.show_capsule;
                     let _ = config::save(&cfg);
-                    sync_capsule_window(app, cfg.show_capsule);
+                    sync_capsule_window(app, cfg.show_capsule, cfg.capsule_x, cfg.capsule_y);
                     let _ = app.emit("config-updated", &cfg);
                 }
             }
@@ -435,6 +507,13 @@ async fn watch_local_quota_files(home: std::path::PathBuf, wake: Arc<AppState>) 
                 {
                     candidates.push(codex_f);
                 }
+                candidates.push(h.join(".qoder-cn").join(".qoder-app-status.json"));
+                candidates.push(h.join(".qoder").join(".qoder-app-status.json"));
+                candidates.push(h.join(".zcode").join("v2").join("coding-plan-cache.json"));
+                if let Some(roaming) = dirs::config_dir() {
+                    candidates.push(roaming.join("Trae CN").join("User").join("globalStorage").join("storage.json"));
+                    candidates.push(roaming.join("Trae").join("User").join("globalStorage").join("storage.json"));
+                }
                 candidates
                     .into_iter()
                     .filter_map(|p| std::fs::metadata(p).ok()?.modified().ok())
@@ -447,14 +526,14 @@ async fn watch_local_quota_files(home: std::path::PathBuf, wake: Arc<AppState>) 
 
         if let Some(ts) = newest {
             if last_stamp.is_some_and(|prev| ts > prev) {
-                wake.wake.notify_one();
+                wake.local_wake.notify_one();
             }
             last_stamp = Some(ts);
         }
     }
 }
 
-fn cli_status(json: bool) -> i32 {
+fn cli_status(json: bool, fast_local: bool) -> i32 {
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     let cfg = match config::load() {
         Ok(c) => c,
@@ -464,12 +543,16 @@ fn cli_status(json: bool) -> i32 {
         }
     };
     let mut cache = cache::StabilityCache::load_from_disk();
-    let snaps = rt.block_on(providers::fetch_all(
-        &providers::Ctx::new(),
-        &cfg,
-        &mut cache,
-        true,
-    ));
+    let snaps = if fast_local {
+        rt.block_on(providers::fetch_local_fast(&providers::Ctx::new(), &cfg, &mut cache))
+    } else {
+        rt.block_on(providers::fetch_all(
+            &providers::Ctx::new(),
+            &cfg,
+            &mut cache,
+            true,
+        ))
+    };
     if json {
         println!(
             "{}",
@@ -510,16 +593,20 @@ fn cli_status(json: bool) -> i32 {
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("status") => std::process::exit(cli_status(args.iter().any(|a| a == "--json"))),
+        Some("status") => std::process::exit(cli_status(
+            args.iter().any(|a| a == "--json"),
+            args.iter().any(|a| a == "--fast"),
+        )),
         Some("statusline") => std::process::exit(providers::claude::ingest_statusline_stdin()),
         Some("--help" | "-h") => {
-            println!("QuotaTray v{}\n用法:\n  quotatray                 启动托盘监控器\n  quotatray status [--json] 终端输出当前所有额度\n  quotatray statusline      接收 Claude Code statusLine stdin JSON", env!("CARGO_PKG_VERSION"));
+            println!("QuotaTray v{}\n用法:\n  quotatray                        启动托盘监控器\n  quotatray status [--fast] [--json] 终端输出额度 (--fast 零网络毫秒直出)\n  quotatray statusline             接收 Claude Code statusLine stdin JSON", env!("CARGO_PKG_VERSION"));
             std::process::exit(0);
         }
         _ => {}
     }
 
     let initial_cfg = config::load().unwrap_or_default();
+    let initial_cap_pos = initial_cfg.capsule_x.zip(initial_cfg.capsule_y);
     let disk_cache = cache::StabilityCache::load_from_disk();
     let initial_snaps = disk_cache.initial_snapshots();
 
@@ -529,8 +616,11 @@ pub fn run() {
         cache: Mutex::new(disk_cache),
         alerts: Mutex::new(alerts::AlertTracker::default()),
         wake: Notify::new(),
+        local_wake: Notify::new(),
         refreshing: Mutex::new(()),
         pinned: AtomicBool::new(initial_cfg.pinned),
+        capsule_pos: std::sync::Mutex::new(initial_cap_pos),
+        capsule_move_seq: AtomicI64::new(0),
         last_refresh_ms: AtomicI64::new(0),
         last_hide_ms: AtomicI64::new(0),
     });
@@ -573,19 +663,54 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+            WindowEvent::Moved(pos) if window.label() == "capsule" => {
+                let (nx, ny) = (pos.x, pos.y);
+                if nx > -20_000 && ny > -20_000 {
+                    let st = window.app_handle().state::<Arc<AppState>>().inner().clone();
+                    if let Ok(mut g) = st.capsule_pos.lock() {
+                        *g = Some((nx, ny));
+                    }
+                    let seq = st.capsule_move_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(1200)).await;
+                        if st.capsule_move_seq.load(Ordering::Relaxed) == seq
+                            && let Ok(mut cfg) = config::load()
+                        {
+                            cfg.capsule_x = Some(nx);
+                            cfg.capsule_y = Some(ny);
+                            let _ = config::save(&cfg);
+                        }
+                    });
+                }
+            }
             _ => {}
         })
         .setup(move |app| {
             build_tray(app.handle(), initial_cfg.is_en())?;
             register_hotkey(app.handle(), &initial_cfg.hotkey);
-            sync_capsule_window(app.handle(), initial_cfg.show_capsule);
+            sync_capsule_window(
+                app.handle(),
+                initial_cfg.show_capsule,
+                initial_cfg.capsule_x,
+                initial_cfg.capsule_y,
+            );
 
-            // Position and show the sleek tray popover on launch so the user gets immediate visual feedback.
             show_popover(app.handle(), &state, None);
 
             let home = state.ctx.home.clone();
             tauri::async_runtime::spawn(watch_local_quota_files(home, state.clone()));
 
+            // Fast-tier local watcher loop (< 2ms zero-network updates)
+            let local_handle = app.handle().clone();
+            let local_st = state.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    local_st.local_wake.notified().await;
+                    refresh_local(&local_handle, &local_st).await;
+                }
+            });
+
+            // Background network poll loop
             let handle = app.handle().clone();
             let st = state.clone();
             tauri::async_runtime::spawn(async move {

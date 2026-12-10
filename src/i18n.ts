@@ -33,6 +33,25 @@ const EXACT_LABELS_EN: Record<string, string> = {
   "月度配额": "Monthly Quota",
   "每日配额": "Daily Quota",
   "Premium 请求": "Premium Requests",
+  "每周（全部模型）": "Weekly (All Models)",
+  "额外按量额度": "Extra Usage",
+  "代码补全": "Completions",
+  "每周额度": "Weekly Quota",
+  "每周限额": "Weekly Limit",
+  "周期限额": "Cycle Limit",
+  "5 小时高频窗口": "5h Burst Window",
+  "月度套餐额度": "Monthly Plan Quota",
+  "本月套餐额度": "Monthly Plan Quota",
+  "按需支出限额": "On-Demand Limit",
+  "按需支出": "On-Demand Spend",
+  "按需用量": "On-Demand Usage",
+  "MCP 工具月度额度": "Monthly MCP Tools",
+  "Token 周期限额": "Token Cycle Limit",
+  "套餐限额": "Plan Limit",
+  "加油包": "Extra Pack",
+  "资源包": "Resource Pack",
+  "无限": "Unlimited",
+  "已重置": "Reset",
 };
 
 /**
@@ -63,6 +82,10 @@ export function localizeBackendText(text: string | null | undefined, lang: Resol
   out = out.replace(/已就绪 · 累计 (\d+) 个会话/g, "Ready · $1 local sessions");
   out = out.replace(/已安装并就绪/g, "Installed & ready");
   out = out.replace(/已登录 ZCode/g, "Signed into ZCode");
+  out = out.replace(/冷却保护中（(\d+)s 后重试）/g, "Cooldown ($1s until retry)");
+  out = out.replace(/请求超时（网络波动或上游响应过慢）/g, "Request timed out (slow network or upstream)");
+  out = out.replace(/无法连接上游服务（请检查网络或本地网关是否在线）/g, "Cannot reach upstream (check network or local gateway)");
+  out = out.replace(/当前 GitHub 账号未开通 GitHub Copilot 订阅/g, "No active GitHub Copilot subscription on this account");
   out = out.replace(/未找到 (.+)/g, "Not found: $1");
   out = out.replace(/未检测到 (.+)/g, "Not detected: $1");
   return out;
@@ -123,6 +146,7 @@ export const I18N = {
     dockFlipAria: "切换横竖方向",
     dockExpandTip: "展开完整额度面板",
     dockExpandAria: "展开额度面板",
+    dockDragTip: "按住拖动胶囊条位置",
   },
   en: {
     modeRemaining: "Left %",
@@ -166,5 +190,6 @@ export const I18N = {
     dockFlipAria: "Flip dock orientation",
     dockExpandTip: "Expand full quota panel",
     dockExpandAria: "Expand quota panel",
+    dockDragTip: "Drag to move dock strip",
   },
 } as const;

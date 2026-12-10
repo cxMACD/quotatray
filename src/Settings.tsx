@@ -78,6 +78,9 @@ export function Settings({
   onCancel: () => void;
 }) {
   const [cfg, setCfg] = useState<Config>(initial ?? DEFAULT_CONFIG);
+  const [pollInput, setPollInput] = useState<string>(String((initial ?? DEFAULT_CONFIG).pollMinutes));
+  const [warnInput, setWarnInput] = useState<string>(String((initial ?? DEFAULT_CONFIG).warnPercent));
+  const [critInput, setCritInput] = useState<string>(String((initial ?? DEFAULT_CONFIG).criticalPercent));
   const [autostart, setAutostart] = useState(false);
   const [showIdeTokens, setShowIdeTokens] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
@@ -139,11 +142,26 @@ export function Settings({
 
   const save = async () => {
     setError(null);
-    if (!Number.isFinite(cfg.warnPercent) || !Number.isFinite(cfg.criticalPercent)) {
-      setError(isEn ? "Thresholds must be valid numbers" : "阈值请输入有效数字");
+    const parsedPoll = Number(pollInput.trim());
+    const parsedWarn = Number(warnInput.trim());
+    const parsedCrit = Number(critInput.trim());
+    if (
+      pollInput.trim() === "" ||
+      warnInput.trim() === "" ||
+      critInput.trim() === "" ||
+      !Number.isFinite(parsedPoll) ||
+      !Number.isFinite(parsedWarn) ||
+      !Number.isFinite(parsedCrit)
+    ) {
+      setError(isEn ? "Thresholds and interval must be valid numbers" : "刷新间隔与阈值请输入有效数字");
       return;
     }
-    if (cfg.warnPercent >= cfg.criticalPercent) {
+    const clampedPoll = Math.max(1, Math.min(60, Math.round(parsedPoll)));
+    if (parsedWarn < 5 || parsedWarn >= 100 || parsedCrit <= 5 || parsedCrit > 100) {
+      setError(isEn ? "Thresholds must be between 5% and 100%" : "阈值范围需在 5% ~ 100% 之间");
+      return;
+    }
+    if (parsedWarn >= parsedCrit) {
       setError(isEn ? "Warning threshold must be lower than Critical threshold" : "预警阈值需小于临界阈值");
       return;
     }
@@ -158,14 +176,20 @@ export function Settings({
       );
       return;
     }
+    const nextCfg: Config = {
+      ...cfg,
+      pollMinutes: clampedPoll,
+      warnPercent: parsedWarn,
+      criticalPercent: parsedCrit,
+    };
     if (demo) {
-      onSaved(cfg);
+      onSaved(nextCfg);
       return;
     }
     setSaving(true);
     try {
-      await invoke("save_config", { cfg });
-      onSaved(cfg);
+      await invoke("save_config", { cfg: nextCfg });
+      onSaved(nextCfg);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -470,8 +494,8 @@ export function Settings({
                 type="number"
                 min={1}
                 max={60}
-                value={cfg.pollMinutes}
-                onChange={(e) => setCfg({ ...cfg, pollMinutes: Number(e.target.value) || 3 })}
+                value={pollInput}
+                onChange={(e) => setPollInput(e.target.value)}
               />
             </label>
             <label>
@@ -480,8 +504,8 @@ export function Settings({
                 type="number"
                 min={5}
                 max={99}
-                value={cfg.warnPercent}
-                onChange={(e) => setCfg({ ...cfg, warnPercent: Number(e.target.value) || 80 })}
+                value={warnInput}
+                onChange={(e) => setWarnInput(e.target.value)}
               />
             </label>
             <label>
@@ -490,8 +514,8 @@ export function Settings({
                 type="number"
                 min={10}
                 max={100}
-                value={cfg.criticalPercent}
-                onChange={(e) => setCfg({ ...cfg, criticalPercent: Number(e.target.value) || 95 })}
+                value={critInput}
+                onChange={(e) => setCritInput(e.target.value)}
               />
             </label>
           </div>

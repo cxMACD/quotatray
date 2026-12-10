@@ -156,11 +156,7 @@ pub async fn fetch_all(
 
     let discover_fut = async {
         if cfg.auto_discover {
-            gateways::fetch_discovered_cc_switch(ctx)
-                .await
-                .into_iter()
-                .map(|(s, rl)| (s, rl, false))
-                .collect::<Vec<_>>()
+            gateways::fetch_discovered_cc_switch(ctx, cache, force_manual, now).await
         } else {
             vec![]
         }
@@ -187,6 +183,136 @@ pub async fn fetch_all(
 
     cache.persist_to_disk();
     final_snaps
+}
+
+/// Tier-1 Ultra-Fast Local Refresh (`< 2 ms`, zero network sockets, zero child processes).
+/// Overlays live zero-network local IDE/CLI snapshots on top of hot cached remote snapshots so
+/// local file changes (`Antigravity`, `Claude statusLine`, `Codex` JSONL, `Trae`, `Qoder`, `ZCode`, `WorkBuddy`)
+/// update the tray ring and UI in `< 2 ms` instead of waiting ~1,400 ms on remote WAN APIs.
+pub async fn fetch_local_fast(
+    ctx: &Ctx,
+    cfg: &Config,
+    cache: &mut StabilityCache,
+) -> Vec<ProviderSnapshot> {
+    use std::collections::HashMap;
+    let enabled = |id: &str| !cfg.disabled.iter().any(|d| d == id);
+    let mut map: HashMap<String, ProviderSnapshot> = cache
+        .initial_snapshots()
+        .into_iter()
+        .filter(|s| enabled(&s.id))
+        .map(|s| (s.id.clone(), s))
+        .collect();
+
+    let mut apply_local = |id: &str, name: &str, cat: &str, res: Result<Fetched, FetchError>| {
+        if !enabled(id) {
+            return;
+        }
+        let snap = make_snapshot(id, name, cat, res);
+        if snap.status == crate::model::ProviderStatus::Ok {
+            cache.update_healthy_direct(snap.clone());
+            map.insert(id.to_string(), snap);
+        } else {
+            map.entry(id.to_string()).or_insert(snap);
+        }
+    };
+
+    if enabled("antigravity") {
+        apply_local("antigravity", "Antigravity", "ide", antigravity::fetch(ctx).await);
+    }
+    if enabled("claude")
+        && let Some(f) = claude::fetch_local_only()
+    {
+        apply_local("claude", "Claude Code", "cli", Ok(f));
+    }
+    if enabled("codex")
+        && let Some(f) = codex::fetch_local_only(ctx)
+    {
+        apply_local("codex", "Codex", "cli", Ok(f));
+    }
+    if enabled("trae") && cfg.trae_token.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        apply_local("trae", "Trae", "ide", trae::fetch(ctx, None, &cfg.trae_region).await);
+    }
+    if enabled("qoder") && cfg.qoder_token.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        apply_local("qoder", "Qoder", "ide", qoder::fetch(ctx, None, &cfg.qoder_region).await);
+    }
+    if enabled("codebuddy")
+        && cfg
+            .codebuddy_token
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+    {
+        apply_local(
+            "codebuddy",
+            "WorkBuddy",
+            "ide",
+            zcode_buddy::fetch_codebuddy(ctx, None).await,
+        );
+    }
+
+    let canonical_order = [
+        "antigravity",
+        "claude",
+        "codex",
+        "trae",
+        "qoder",
+        "zcode",
+        "codebuddy",
+        "cursor",
+        "copilot",
+        "gemini",
+        "kimi-code",
+    ];
+    let mut ordered = Vec::with_capacity(map.len());
+    for id in canonical_order {
+        if let Some(s) = map.remove(id) {
+            ordered.push(s);
+        }
+    }
+    let mut rest: Vec<_> = map.into_values().collect();
+    rest.sort_by(|a, b| a.id.cmp(&b.id));
+    ordered.extend(rest);
+    ordered
+}
+
+/// Detects HTTP-200 business-envelope auth/quota failures used by several domestic APIs
+/// (MiniMax `base_resp.status_code != 0`, GLM/Trae/Qoder `success == false` or `code not in {0, 200}`).
+pub fn check_envelope_error(body: &Value, what: &str) -> Result<(), FetchError> {
+    if let Some(code) = body.pointer("/base_resp/status_code").and_then(as_i64)
+        && code != 0
+    {
+        let msg = body
+            .pointer("/base_resp/status_msg")
+            .and_then(Value::as_str)
+            .unwrap_or("上游返回业务错误");
+        return Err(FetchError::Failed(redact_secrets(&format!(
+            "{what} 错误 ({code}): {msg}"
+        ))));
+    }
+    if body.get("success").and_then(Value::as_bool) == Some(false) {
+        let msg = body
+            .get("msg")
+            .or_else(|| body.get("message"))
+            .or_else(|| body.get("error"))
+            .and_then(Value::as_str)
+            .unwrap_or("请求未成功");
+        return Err(FetchError::Failed(redact_secrets(&format!("{what}: {msg}"))));
+    }
+    if let Some(code) = body.get("code").and_then(as_i64)
+        && code != 0
+        && code != 200
+    {
+        let msg = body
+            .get("msg")
+            .or_else(|| body.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("接口返回非成功状态码");
+        return Err(FetchError::Failed(redact_secrets(&format!(
+            "{what} 错误 ({code}): {msg}"
+        ))));
+    }
+    Ok(())
 }
 
 /// Turns a non-2xx HTTP response into a structured `FetchError`, extracting `Retry-After` on 429.
@@ -265,5 +391,24 @@ mod tests {
         assert!(as_f64(&Value::String("NaN".into())).is_none());
         assert!(as_f64(&Value::String("inf".into())).is_none());
         assert_eq!(as_f64(&Value::String("42.5".into())), Some(42.5));
+    }
+
+    #[test]
+    fn envelope_errors_caught_and_redacted() {
+        let mm = serde_json::json!({"base_resp": {"status_code": 1004, "status_msg": "invalid key sk-abc123456789"}});
+        let err = check_envelope_error(&mm, "MiniMax").unwrap_err();
+        match err {
+            FetchError::Failed(m) => {
+                assert!(m.contains("1004"));
+                assert!(!m.contains("abc123456789"));
+            }
+            _ => panic!("expected Failed"),
+        }
+
+        let glm = serde_json::json!({"code": 401, "success": false, "msg": "token expired"});
+        assert!(check_envelope_error(&glm, "GLM").is_err());
+
+        let ok_glm = serde_json::json!({"code": 200, "success": true, "data": {}});
+        assert!(check_envelope_error(&ok_glm, "GLM").is_ok());
     }
 }

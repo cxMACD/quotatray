@@ -22,6 +22,9 @@ pub struct Config {
     pub capsule_orientation: String,
     /// Fade dock capsule to ghost opacity on mouse hover so it never blocks coding.
     pub capsule_ghost: bool,
+    /// Optional remembered physical screen coordinates of the dragged desktop dock strip.
+    pub capsule_x: Option<i32>,
+    pub capsule_y: Option<i32>,
     /// Global shortcut to toggle the tray popover.
     pub hotkey: String,
     /// Automatically read-only scan `~/.cc-switch/cc-switch.db` and CLI configs for upstream quotas.
@@ -55,6 +58,8 @@ impl Default for Config {
             show_capsule: true,
             capsule_orientation: "horizontal".into(),
             capsule_ghost: true,
+            capsule_x: None,
+            capsule_y: None,
             hotkey: "Alt+Q".into(),
             auto_discover: true,
             disabled: vec![],

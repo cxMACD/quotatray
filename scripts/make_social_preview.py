@@ -93,14 +93,14 @@ SOCIAL_HTML = """<!doctype html>
   }
   .dock-box {
     margin-top: 8px;
-    width: 438px;
+    width: 454px;
     height: 62px;
     border-radius: 14px;
     overflow: hidden;
     box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
   }
   .dock-box iframe {
-    width: 438px;
+    width: 454px;
     height: 62px;
     border: none;
     background: transparent;
