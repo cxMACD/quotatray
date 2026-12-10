@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "QuotaTray",
-  "version": "0.3.1",
-  "identifier": "dev.quotatray.app",
+  "version": "1.0.0",
+  "identifier": "dev.quotatray.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -10,6 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
@@ -31,8 +32,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
-    "shortDescription": "Fast, compact, silky-smooth local AI quota monitor for Windows",
+    "targets": "all",
+    "shortDescription": "Fast, compact, frosted-glass local AI quota monitor for Windows & macOS",
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper"

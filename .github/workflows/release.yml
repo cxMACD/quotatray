@@ -5,62 +5,149 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
 
 jobs:
-  release-windows:
-    name: Build & Publish Windows Bundles
-    runs-on: windows-latest
-    permissions:
-      contents: write
+  build-matrix:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch_slug: x64
+          - platform: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            arch_slug: aarch64
+          - platform: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            arch_slug: x64
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          targets: ${{ matrix.target }}
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: rel-${{ matrix.platform }}
+
       - run: npm ci
       - run: npm test
-      - run: cargo test
+      - run: cargo test --target ${{ matrix.target }}
+        if: matrix.platform != 'macos-x64'
         working-directory: src-tauri
-      - run: npm run tauri build
 
-      - name: Package Portable ZIP & SHA256SUMS
+      - name: Build Windows Bundles (NSIS, MSI, Portable ZIP)
+        if: matrix.platform == 'windows-x64'
         shell: pwsh
         run: |
-          $ver = "${{ github.ref_name }}".TrimStart("v")
-          $outDir = "release-assets"
-          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $tagName = if ("${{ github.event.inputs.tag }}") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tagName.TrimStart("v")
+          npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
+          if ($LASTEXITCODE -ne 0) { throw "Windows tauri build failed" }
 
-          Copy-Item "src-tauri/target/release/bundle/nsis/QuotaTray_${ver}_x64-setup.exe" $outDir
-          Copy-Item "src-tauri/target/release/bundle/msi/QuotaTray_${ver}_x64_en-US.msi" $outDir
+          $outDir = "dist-bundles"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $relRoot = "src-tauri/target/${{ matrix.target }}/release"
+
+          Copy-Item "$relRoot/bundle/nsis/*-setup.exe" $outDir
+          Copy-Item "$relRoot/bundle/msi/*.msi" $outDir
 
           $stage = Join-Path $env:TEMP "quotatray-portable-$ver"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "src-tauri/target/release/quotatray.exe" $stage
-          Copy-Item "README.md", "README.zh-CN.md", "LICENSE" $stage
-          $zipPath = Join-Path $outDir "QuotaTray_${ver}_x64_portable.zip"
-          Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
+          Copy-Item "$relRoot/quotatray.exe", "README.md", "README.zh-CN.md", "LICENSE" $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath "$outDir/QuotaTray_${ver}_x64_portable.zip" -Force
 
-          $hashes = Get-ChildItem $outDir -File | Sort-Object Name | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$h  $($_.Name)"
-          }
-          $hashes | Set-Content -Encoding UTF8 (Join-Path $outDir "SHA256SUMS.txt")
-          Get-Content (Join-Path $outDir "SHA256SUMS.txt")
+      - name: Build macOS Bundles (DMG & App ZIP)
+        if: startsWith(matrix.platform, 'macos-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG_NAME="${{ github.event.inputs.tag }}"
+          if [ -z "$TAG_NAME" ]; then TAG_NAME="${{ github.ref_name }}"; fi
+          VER="${TAG_NAME#v}"
 
-      - name: Upload GitHub Release Assets
+          npx tauri build --target ${{ matrix.target }} --bundles app,dmg
+
+          mkdir -p dist-bundles
+          REL_ROOT="src-tauri/target/${{ matrix.target }}/release"
+          for dmg in "$REL_ROOT"/bundle/dmg/*.dmg; do
+            cp "$dmg" "dist-bundles/QuotaTray_${VER}_${{ matrix.arch_slug }}.dmg"
+          done
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$REL_ROOT/bundle/macos/QuotaTray.app" \
+            "dist-bundles/QuotaTray_${VER}_${{ matrix.arch_slug }}_macos_app.zip"
+
+      - name: Upload Matrix Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundles-${{ matrix.platform }}
+          path: dist-bundles/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Unified GitHub Release
+    needs: build-matrix
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download All Matrix Bundles
+        uses: actions/download-artifact@v4
+        with:
+          path: raw-artifacts
+          pattern: bundles-*
+          merge-multiple: true
+
+      - name: Generate Cross-Platform SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd raw-artifacts
+          rm -f SHA256SUMS.txt
+          sha256sum * | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Resolve Release Notes Path
+        id: notes
+        shell: bash
+        run: |
+          TAG_NAME="${{ github.event.inputs.tag }}"
+          if [ -z "$TAG_NAME" ]; then TAG_NAME="${{ github.ref_name }}"; fi
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          if [ -f "docs/RELEASE_NOTES_${TAG_NAME}.md" ]; then
+            echo "body_path=docs/RELEASE_NOTES_${TAG_NAME}.md" >> "$GITHUB_OUTPUT"
+          else
+            echo "body_path=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish Windows & macOS Release Assets
         uses: softprops/action-gh-release@v2
         with:
-          name: QuotaTray ${{ github.ref_name }}
+          tag_name: ${{ steps.notes.outputs.tag }}
+          name: QuotaTray ${{ steps.notes.outputs.tag }}
+          body_path: ${{ steps.notes.outputs.body_path }}
           generate_release_notes: true
+          make_latest: "true"
           files: |
-            release-assets/*.exe
-            release-assets/*.msi
-            release-assets/*.zip
-            release-assets/SHA256SUMS.txt
+            raw-artifacts/*

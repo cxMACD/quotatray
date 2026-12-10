@@ -1,11 +1,11 @@
 # QuotaTray
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
-[![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078d4.svg)](#安装与下载)
-[![Release: v0.3.1](https://img.shields.io/badge/Release-v0.3.1-10b981.svg)](CHANGELOG.md)
+[![Platform: Windows & macOS](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0078d4.svg)](#安装与下载)
+[![Release: v1.0.0](https://img.shields.io/badge/Release-v1.0.0-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 
-**及时 · 小巧 · 丝滑 · 久跑不死的 Windows 毛玻璃本地 AI 额度监控器（MIT 开源）。**
+**及时 · 小巧 · 丝滑 · 久跑不死的 Windows & macOS 毛玻璃本地 AI 额度监控器（MIT 开源）。**
 一个 `388 × 540` 真透明毛玻璃托盘悬浮窗 + **横竖双形态多图标防挡桌面胶囊条**（`Alt+Q`），一站式监控 **16+ 国内外 AI 编程工具、Coding Plan 与 API 余额**：**Antigravity（反重力）**、**Trae / Trae CN**、**Qoder / Qoder CN**、**智谱 ZCode**、**腾讯 WorkBuddy / CodeBuddy**、**Claude Code**、**OpenAI Codex**、**Cursor**、**GitHub Copilot**、**Gemini CLI**、**智谱 GLM / MiniMax / Kimi 编程套餐**、**`cc-switch` / New-API 中转站** 及 **DeepSeek / 硅基流动 / OpenRouter / Moonshot**。
 
 [English](README.md)
@@ -43,11 +43,13 @@
 
 前往 [**GitHub Releases**](../../releases/latest) 下载最新版本：
 
-| 安装包格式 | 体积 | 适用场景 |
+| 安装包格式 | 平台架构 | 适用场景 |
 |---|---|---|
-| `QuotaTray_0.3.1_x64-setup.exe` | ~5.1 MB | 标准向导安装版（推荐日常桌面使用） |
-| `QuotaTray_0.3.1_x64_portable.zip` | ~4.2 MB | 免安装绿色单文件便携版（解压即用） |
-| `QuotaTray_0.3.1_x64_en-US.msi` | ~6.4 MB | 企业级 MSI 部署安装包 |
+| `QuotaTray_1.0.0_x64-setup.exe` | Windows 10/11 x64 (~5.1 MB) | 标准向导安装版（推荐 Windows 日常使用） |
+| `QuotaTray_1.0.0_x64_portable.zip` | Windows 10/11 x64 (~4.2 MB) | 免安装绿色单文件便携版（解压即用） |
+| `QuotaTray_1.0.0_x64_en-US.msi` | Windows 10/11 x64 (~6.4 MB) | 企业级 MSI 部署安装包 |
+| `QuotaTray_1.0.0_aarch64.dmg` | macOS Apple Silicon (M1~M4) | macOS 顶部菜单栏毛玻璃版（Apple 芯片） |
+| `QuotaTray_1.0.0_x64.dmg` | macOS Intel (`x86_64`) | macOS 顶部菜单栏毛玻璃版（Intel 芯片） |
 
 > 启动后自动常驻系统托盘与桌面多图标防挡胶囊条，随时按 **`Alt+Q`** 一键呼出/收起额度面板。
 
@@ -64,7 +66,9 @@ quotatray status --json   # 输出 JSON 供脚本或状态栏调用
 
 - **100% 本地直连**：无任何第三方中转服务器、无遥测上报、不扫描任何聊天对话正文。
 - **严格只读零侵入**：外部数据库（`cc-switch.db`、`workbuddy.db`、`state.vscdb`）全部以只读模式打开并在 150ms 内立即释放句柄，绝不锁库或篡改用户配置。
-- **敏感凭据自动脱敏**：所有报错提示与终端输出自动擦除 `sk-*`、JWT 与 Cookie。
+- **Windows DPAPI 系统级凭据加密落盘**：用户在设置中填入的 API Key 与 IDE Session Token 自动通过 **Windows 原生 DPAPI (`CryptProtectData`)** 绑定当前登录账户加密存储（磁盘零明文，旧版明文配置首次启动自动升级加密；macOS/Unix 强制 `0600` 权限隔离）。
+- **GitHub Releases 一键校验在线更新**：内置在线更新器支持在设置面板一键检查新版本，自动下载并校验 `SHA256SUMS.txt` 完整性哈希后拉起升级。
+- **敏感凭据全场景脱敏**：所有报错提示与终端输出自动擦除 JSON、URL 参数与请求头中的 `sk-*`、JWT、PAT 与 Cookie。
 
 ## 许可证
 

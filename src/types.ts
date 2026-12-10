@@ -79,3 +79,15 @@ export interface Config {
   codebuddyToken?: string | null;
   accounts: CustomAccount[];
 }
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  notes: string;
+  assetName: string | null;
+  assetUrl: string | null;
+  sha256Url: string | null;
+  securityVault: string;
+}

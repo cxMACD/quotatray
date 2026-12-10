@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { AccountType, Config, CustomAccount, LangId, ProviderSnapshot, ThemeId } from "./types";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import type { AccountType, Config, CustomAccount, LangId, ProviderSnapshot, ThemeId, UpdateInfo } from "./types";
 import { localizeBackendText, resolveLang, themeLabel } from "./i18n";
 
 export const DEFAULT_CONFIG: Config = {
@@ -86,6 +87,10 @@ export function Settings({
   const [showInactive, setShowInactive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
 
   const lang = resolveLang(cfg.lang);
   const isEn = lang === "en";
@@ -126,6 +131,61 @@ export function Settings({
   const handleLang = (nextLang: LangId) => {
     setCfg({ ...cfg, lang: nextLang });
     onLangPreview?.(nextLang);
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateMsg(null);
+    setError(null);
+    if (demo) {
+      const mock: UpdateInfo = {
+        currentVersion: "1.0.0",
+        latestVersion: "1.0.0",
+        hasUpdate: false,
+        releaseUrl: "https://github.com/cxMACD/quotatray/releases/latest",
+        notes: "",
+        assetName: null,
+        assetUrl: null,
+        sha256Url: null,
+        securityVault: "Windows DPAPI",
+      };
+      setUpdateInfo(mock);
+      setUpdateMsg(isEn ? "You're on the latest version (v1.0.0)" : "当前已是最新版本 (v1.0.0)");
+      setCheckingUpdate(false);
+      return;
+    }
+    try {
+      const info = await invoke<UpdateInfo>("check_update");
+      setUpdateInfo(info);
+      if (!info.hasUpdate) {
+        setUpdateMsg(
+          isEn
+            ? `You're on the latest version (v${info.currentVersion})`
+            : `当前已是最新版本 (v${info.currentVersion})`,
+        );
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (demo) return;
+    setInstallingUpdate(true);
+    setError(null);
+    try {
+      await invoke<string>("install_update");
+      setUpdateMsg(
+        isEn
+          ? "Verified SHA-256 & launched installer…"
+          : "SHA-256 校验通过，正在拉起安装向导…",
+      );
+    } catch (e) {
+      setError(String(e));
+      setInstallingUpdate(false);
+    }
   };
 
   const toggleAutostart = async (next: boolean) => {
@@ -527,6 +587,62 @@ export function Settings({
               onChange={(e) => setCfg({ ...cfg, hotkey: e.target.value })}
             />
           </label>
+        </section>
+
+        <section className="s-group">
+          <div className="s-title">{isEn ? "Security & Online Update" : "安全加密与在线更新"}</div>
+          <div className="vault-badge">
+            <span className="vault-dot" />
+            <span>
+              {isEn
+                ? `Credential Vault: ${updateInfo?.securityVault ?? "Windows DPAPI"} Hardware/OS-Bound Encryption`
+                : `本地凭据保险箱：${updateInfo?.securityVault ?? "Windows DPAPI"} 系统级加密落盘已启用`}
+            </span>
+          </div>
+          <div className="update-row">
+            <span className="ver-label">QuotaTray v{updateInfo?.currentVersion ?? "1.0.0"} · MIT</span>
+            <button
+              type="button"
+              className="btn-secondary compact-btn"
+              onClick={handleCheckUpdate}
+              disabled={checkingUpdate || installingUpdate}
+            >
+              {checkingUpdate
+                ? (isEn ? "Checking…" : "检查中…")
+                : (isEn ? "Check for Updates" : "检查更新")}
+            </button>
+          </div>
+          {updateMsg && <div className="update-ok">{updateMsg}</div>}
+          {updateInfo?.hasUpdate && (
+            <div className="update-box">
+              <div className="update-box-head">
+                <strong>
+                  {isEn
+                    ? `New Release v${updateInfo.latestVersion} Available`
+                    : `发现新版本 v${updateInfo.latestVersion}`}
+                </strong>
+                <button
+                  type="button"
+                  className="btn-text"
+                  onClick={() => {
+                    if (!demo) openUrl(updateInfo.releaseUrl).catch(() => {});
+                  }}
+                >
+                  {isEn ? "Notes ↗" : "更新说明 ↗"}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="btn-primary full-width"
+                onClick={handleInstallUpdate}
+                disabled={installingUpdate}
+              >
+                {installingUpdate
+                  ? (isEn ? "Downloading & Verifying SHA-256…" : "正在下载并校验 SHA-256…")
+                  : (isEn ? "Verify SHA-256 & Install Update" : "一键校验 SHA-256 并升级")}
+              </button>
+            </div>
+          )}
         </section>
 
         {inactive.length > 0 && (

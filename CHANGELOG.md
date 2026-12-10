@@ -3,6 +3,15 @@
 All notable changes to **QuotaTray** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.0] - 2026-12-10
+
+### Added
+- **Windows DPAPI Credential Vault (`dpapi.rs`)**: Transparent OS-bound encryption (`CryptProtectData` / `CryptUnprotectData` in `crypt32.dll`) for all user-configured API keys and IDE session tokens in `~/.quotatray/config.json` (zero plaintext secrets on disk; automatic seamless migration from v0.3 plaintext configs; `0600` owner-only permissions on macOS/Unix).
+- **GitHub Releases 1-Click Online Updater with SHA-256 Verification (`updater.rs`)**: In-app update checker & 1-click installer in Settings + background titlebar update pill (`↑ vX.Y.Z`), verifying downloaded installers against `SHA256SUMS.txt` via built-in FIPS 180-4 SHA-256 before execution.
+- **macOS (`aarch64` Apple Silicon + `x86_64` Intel) & Windows (`x64`) Cloud Build Matrix**:
+  - Added macOS Menu Bar `ActivationPolicy::Accessory` mode, top-menubar vs bottom-taskbar smart popover anchoring, and `macOSPrivateApi` transparent frosted-glass support.
+  - Upgraded `.github/workflows/ci.yml` and `.github/workflows/release.yml` to build, test, checksum, and publish Windows (`.exe`, `.msi`, `portable.zip`) and macOS (`aarch64.dmg`, `x64.dmg`, `.app.zip`) bundles automatically.
+
 ## [0.3.1] - 2026-12-10
 
 ### Performance (100x+ Local Refresh & Concurrent Network Engine)

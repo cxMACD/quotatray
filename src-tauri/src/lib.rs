@@ -1,9 +1,11 @@
 mod alerts;
 mod cache;
 mod config;
+mod dpapi;
 mod model;
 mod providers;
 mod tray;
+mod updater;
 
 use model::{ProviderSnapshot, ProviderStatus};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -139,6 +141,19 @@ fn resize_capsule(app: AppHandle, width: f64, height: f64) {
 #[tauri::command]
 fn config_path() -> String {
     config::config_path().display().to_string()
+}
+
+#[tauri::command]
+async fn check_update(state: State<'_, Arc<AppState>>) -> Result<updater::UpdateInfo, String> {
+    updater::check_for_update(&state.ctx.http).await
+}
+
+#[tauri::command]
+async fn install_update(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    updater::download_and_apply_update(&app, &state.ctx.http).await
 }
 
 async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
@@ -358,7 +373,15 @@ fn position_popover(w: &WebviewWindow, anchor: Option<PhysicalPosition<f64>>) {
     let (x, y) = match anchor {
         Some(pt) => {
             let cx = (pt.x.round() as i32 - win_w / 2).clamp(min_x, max_x);
-            let cy = (pt.y.round() as i32 - win_h - margin).clamp(min_y, max_y);
+            let mid_y = area.position.y + (area.size.height as i32) / 2;
+            // Top menu bar (macOS or top-docked Windows taskbar) -> drop down below anchor;
+            // Bottom taskbar (standard Windows tray) -> pop up above anchor.
+            let raw_y = if (pt.y.round() as i32) < mid_y {
+                pt.y.round() as i32 + margin
+            } else {
+                pt.y.round() as i32 - win_h - margin
+            };
+            let cy = raw_y.clamp(min_y, max_y);
             (cx, cy)
         }
         None => (max_x, max_y),
@@ -649,7 +672,9 @@ pub fn run() {
             get_autostart,
             set_autostart,
             resize_capsule,
-            config_path
+            config_path,
+            check_update,
+            install_update
         ])
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
@@ -686,6 +711,9 @@ pub fn run() {
             _ => {}
         })
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
             build_tray(app.handle(), initial_cfg.is_en())?;
             register_hotkey(app.handle(), &initial_cfg.hotkey);
             sync_capsule_window(

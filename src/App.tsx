@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { CapsuleOrientation, Config, DisplayMode, LangId, ProviderSnapshot, ThemeId } from "./types";
+import type { CapsuleOrientation, Config, DisplayMode, LangId, ProviderSnapshot, ThemeId, UpdateInfo } from "./types";
 import { ProviderCard } from "./ProviderCard";
 import { DEFAULT_CONFIG, Settings } from "./Settings";
 import { MiniCapsule } from "./MiniCapsule";
@@ -59,6 +59,7 @@ export default function App() {
     ...(urlLang ? { lang: urlLang } : {}),
   });
   const [now, setNow] = useState(Date.now());
+  const [availableUpdate, setAvailableUpdate] = useState<string | null>(null);
 
   const lang = resolveLang(config.lang);
   const t = I18N[lang];
@@ -133,7 +134,16 @@ export default function App() {
       applyTheme(e.payload.theme);
     });
 
+    const updTimer = setTimeout(() => {
+      invoke<UpdateInfo>("check_update")
+        .then((info) => {
+          if (info.hasUpdate) setAvailableUpdate(info.latestVersion);
+        })
+        .catch(() => {});
+    }, 15_000);
+
     return () => {
+      clearTimeout(updTimer);
       unQuota.then((f) => f());
       unCfg.then((f) => f());
     };
@@ -248,6 +258,16 @@ export default function App() {
           >
             {t.langPill}
           </button>
+          {availableUpdate && (
+            <button
+              type="button"
+              className="mode-pill update-pill"
+              onClick={() => setDrawerOpen(true)}
+              title={lang === "en" ? `Update v${availableUpdate} ready` : `发现新版本 v${availableUpdate}，点击升级`}
+            >
+              ↑ v{availableUpdate}
+            </button>
+          )}
         </div>
 
         <div className="title-actions">

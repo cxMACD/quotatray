@@ -1,11 +1,11 @@
 # QuotaTray
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
-[![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078d4.svg)](#installation)
-[![Release: v0.3.1](https://img.shields.io/badge/Release-v0.3.1-10b981.svg)](CHANGELOG.md)
+[![Platform: Windows & macOS](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0078d4.svg)](#installation)
+[![Release: v1.0.0](https://img.shields.io/badge/Release-v1.0.0-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 
-**Fast, compact, frosted-glass local AI quota monitor for Windows (MIT).**
+**Fast, compact, frosted-glass local AI quota monitor for Windows & macOS (MIT).**
 Track **16+ AI coding plans, IDEs, CLIs, and API balances** — **Antigravity**, **Trae / Trae CN**, **Qoder / Qoder CN**, **Zhipu ZCode**, **Tencent WorkBuddy / CodeBuddy**, **Claude Code**, **OpenAI Codex**, **Cursor**, **GitHub Copilot**, **Gemini CLI**, **Zhipu GLM / MiniMax / Kimi Coding Plans**, **cc-switch / New-API relays**, and **DeepSeek / SiliconFlow / OpenRouter / Moonshot** — from a `388 × 540` frosted-glass tray popover and a **Horizontal / Vertical Multi-Agent Desktop Dock Strip**.
 
 [简体中文](README.zh-CN.md)
@@ -45,11 +45,13 @@ Track **16+ AI coding plans, IDEs, CLIs, and API balances** — **Antigravity**,
 
 Download the latest release from [**GitHub Releases**](../../releases/latest):
 
-| Package | Size | Recommended For |
+| Package | Platform | Recommended For |
 |---|---|---|
-| `QuotaTray_0.3.1_x64-setup.exe` | ~5.1 MB | Standard Windows 10/11 desktop installation (NSIS) |
-| `QuotaTray_0.3.1_x64_portable.zip` | ~4.2 MB | Zero-install portable single `.exe` |
-| `QuotaTray_0.3.1_x64_en-US.msi` | ~6.4 MB | Enterprise / GPO MSI deployment |
+| `QuotaTray_1.0.0_x64-setup.exe` | Windows 10/11 x64 (~5.1 MB) | Standard Windows desktop installation (NSIS) |
+| `QuotaTray_1.0.0_x64_portable.zip` | Windows 10/11 x64 (~4.2 MB) | Zero-install portable single `.exe` |
+| `QuotaTray_1.0.0_x64_en-US.msi` | Windows 10/11 x64 (~6.4 MB) | Enterprise / GPO MSI deployment |
+| `QuotaTray_1.0.0_aarch64.dmg` | macOS Apple Silicon (M1–M4) | macOS Menu Bar & Dock Strip installer |
+| `QuotaTray_1.0.0_x64.dmg` | macOS Intel (`x86_64`) | macOS Intel Menu Bar installer |
 
 > Windows 10/11 includes the WebView2 runtime out of the box. Press **`Alt+Q`** anytime to summon or hide the frosted-glass quota popover.
 
@@ -66,7 +68,9 @@ quotatray status --json   # Emit structured JSON for scripts / status bars
 
 - **100% Local**: No QuotaTray cloud server, zero telemetry, zero chat-history indexing.
 - **Strictly Read-Only**: External IDE/CLI databases (`cc-switch.db`, `workbuddy.db`, `state.vscdb`, `storage.json`) are opened read-only with a 150ms busy timeout and closed immediately.
-- **Automatic Secret Redaction**: Any error message or log output automatically scrubs tokens (`sk-*`, JWTs, session cookies).
+- **OS-Bound Credential Encryption**: User-entered API keys and IDE tokens are automatically encrypted on disk via **Windows DPAPI (`CryptProtectData`)** (and `0600` owner-only permissions on macOS/Unix).
+- **Verified In-App Updates**: 1-click GitHub Releases updater verifies downloaded installers against `SHA256SUMS.txt` (FIPS 180-4 SHA-256) before launching.
+- **Automatic Secret Redaction**: Any error message or log output automatically scrubs tokens (`sk-*`, JWTs, `Bearer` headers, URL/JSON secrets).
 
 ## License
 

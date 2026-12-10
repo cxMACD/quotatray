@@ -1,3 +1,4 @@
+use crate::dpapi;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -136,7 +137,34 @@ pub fn load_from(path: &Path) -> Result<Config, String> {
     }
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("读取配置 {} 失败: {e}", path.display()))?;
-    parse(&text).map_err(|e| format!("配置 {} 格式错误: {e}", path.display()))
+    let mut cfg = parse(&text).map_err(|e| format!("配置 {} 格式错误: {e}", path.display()))?;
+
+    // Transparently unseal DPAPI-encrypted tokens into memory; if any plaintext legacy token was
+    // found on Windows, auto-upgrade the on-disk file to DPAPI ciphertext immediately.
+    let mut had_plaintext_secret = false;
+    let mut unseal_slot = |slot: &mut Option<String>| -> Result<(), String> {
+        if let Some(raw) = slot.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            #[cfg(windows)]
+            if !raw.starts_with(dpapi::DPAPI_PREFIX) {
+                had_plaintext_secret = true;
+            }
+            *slot = Some(dpapi::unseal(raw)?);
+        }
+        Ok(())
+    };
+
+    unseal_slot(&mut cfg.cursor_token)?;
+    unseal_slot(&mut cfg.trae_token)?;
+    unseal_slot(&mut cfg.qoder_token)?;
+    unseal_slot(&mut cfg.codebuddy_token)?;
+    for acc in &mut cfg.accounts {
+        unseal_slot(&mut acc.api_key)?;
+    }
+
+    if had_plaintext_secret {
+        let _ = save_to(path, &cfg);
+    }
+    Ok(cfg)
 }
 
 pub fn parse(text: &str) -> Result<Config, serde_json::Error> {
@@ -179,14 +207,36 @@ pub fn save(cfg: &Config) -> Result<(), String> {
     save_to(&config_path(), cfg)
 }
 
-/// Atomic write via sibling temporary file + replace so crashes never leave a truncated JSON file.
+/// Atomic write via sibling temporary file + replace, sealing all credentials via OS DPAPI before touching disk.
 pub fn save_to(path: &Path, cfg: &Config) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("创建目录 {} 失败: {e}", dir.display()))?;
     }
-    let text = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    atomic_write(path, &(text + "\n"))
+    let mut disk_cfg = cfg.clone();
+    let seal_slot = |slot: &mut Option<String>| -> Result<(), String> {
+        if let Some(raw) = slot.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            *slot = Some(dpapi::seal(raw)?);
+        }
+        Ok(())
+    };
+    seal_slot(&mut disk_cfg.cursor_token)?;
+    seal_slot(&mut disk_cfg.trae_token)?;
+    seal_slot(&mut disk_cfg.qoder_token)?;
+    seal_slot(&mut disk_cfg.codebuddy_token)?;
+    for acc in &mut disk_cfg.accounts {
+        seal_slot(&mut acc.api_key)?;
+    }
+
+    let text = serde_json::to_string_pretty(&disk_cfg).map_err(|e| e.to_string())?;
+    atomic_write(path, &(text + "\n"))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 pub fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
@@ -219,15 +269,32 @@ mod tests {
     }
 
     #[test]
-    fn atomic_save_and_reload_roundtrip() {
+    fn atomic_save_encrypts_secrets_on_disk_and_reloads_roundtrip() {
         let dir = std::env::temp_dir().join(format!("qt-cfg-test-{}", std::process::id()));
         let path = dir.join("config.json");
         let cfg = Config {
             theme: "claude-light".into(),
             pinned: true,
+            cursor_token: Some("eyJ_cursor_secret_token_7788".into()),
+            accounts: vec![CustomAccount {
+                kind: "glm".into(),
+                name: Some("GLM".into()),
+                base_url: None,
+                api_key: Some("sk-glm-secret-99887766".into()),
+                api_key_env: None,
+            }],
             ..Default::default()
         };
         save_to(&path, &cfg).unwrap();
+
+        #[cfg(windows)]
+        {
+            let raw_disk = std::fs::read_to_string(&path).unwrap();
+            assert!(!raw_disk.contains("eyJ_cursor_secret_token_7788"));
+            assert!(!raw_disk.contains("sk-glm-secret-99887766"));
+            assert!(raw_disk.contains("dpapi:"));
+        }
+
         let loaded = load_from(&path).unwrap();
         assert_eq!(loaded, cfg);
         let _ = std::fs::remove_dir_all(&dir);

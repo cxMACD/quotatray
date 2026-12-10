@@ -72,6 +72,11 @@ describe("QuotaTray v0.3 Frosted Glass & Multi-Agent Dock System", () => {
     fireEvent.change(warnInput, { target: { value: "75" } });
     expect(warnInput.value).toBe("75");
 
+    // Verify DPAPI vault badge & 1-click update check button in Settings
+    expect(screen.getByText(/Windows DPAPI/)).toBeTruthy();
+    fireEvent.click(screen.getByText("检查更新"));
+    expect(screen.getByText(/当前已是最新版本/)).toBeTruthy();
+
     // Add a relay without Base URL -> validation blocks save
     fireEvent.click(screen.getByText("+ 中转站"));
     fireEvent.click(screen.getByText("保存并生效"));

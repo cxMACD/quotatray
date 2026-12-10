@@ -7,8 +7,12 @@ on:
 
 jobs:
   verify:
-    name: Test & Lint (Windows x64)
-    runs-on: windows-latest
+    name: Test & Lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,6 +25,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: ci-${{ matrix.os }}
       - run: npm ci
       - run: npm test
       - run: npm run build
