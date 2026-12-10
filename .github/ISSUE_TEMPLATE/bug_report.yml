@@ -1,0 +1,30 @@
+name: Bug Report / 问题反馈
+description: Report a quota parsing bug, UI glitch, or connection issue / 反馈额度解析异常、界面问题或断线错误
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: QuotaTray Version / 软件版本
+      placeholder: "v0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Affected Provider / 涉及的额度渠道
+      placeholder: "e.g. Antigravity / Trae CN / Zhipu GLM / Claude Code"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened? / 问题描述与复现步骤
+      description: Please DO NOT paste raw API keys, JWTs, or cookies. / 请勿粘贴任何真实 API Key 或 Token。
+    validations:
+      required: true
+  - type: textarea
+    id: cli_output
+    attributes:
+      label: CLI Output (`quotatray status`) / 终端状态输出（可选）
+      render: text

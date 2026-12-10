@@ -1,0 +1,409 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { CapsuleOrientation, Config, DisplayMode, LangId, ProviderSnapshot, ThemeId } from "./types";
+import { ProviderCard } from "./ProviderCard";
+import { DEFAULT_CONFIG, Settings } from "./Settings";
+import { MiniCapsule } from "./MiniCapsule";
+import { demoSnapshots } from "./demo";
+import { I18N, resolveLang } from "./i18n";
+import "./App.css";
+
+const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const params = typeof window !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+const demo = !inTauri || params.has("demo");
+const isCapsuleView = params.get("view") === "capsule";
+const urlTheme = params.get("theme") as ThemeId | null;
+const urlMode = params.get("mode") as DisplayMode | null;
+const urlOrient = params.get("orient") as CapsuleOrientation | null;
+const urlLang = params.get("lang") as LangId | null;
+
+function applyTheme(theme: ThemeId) {
+  let resolved: Exclude<ThemeId, "system"> = "obsidian-glass";
+  if (theme === "system") {
+    const prefersLight =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: light)").matches;
+    resolved = prefersLight ? "frost-glass" : "obsidian-glass";
+  } else {
+    resolved = theme;
+  }
+  document.documentElement.dataset.theme = resolved;
+}
+
+if (typeof document !== "undefined") {
+  applyTheme(urlTheme ?? DEFAULT_CONFIG.theme);
+}
+
+function sortSnapshots(list: ProviderSnapshot[]): ProviderSnapshot[] {
+  const rank = (s: ProviderSnapshot) => {
+    if (s.status.kind === "ok") {
+      const hasPct = s.windows.some((w) => w.usedPercent != null);
+      return hasPct ? 0 : 1;
+    }
+    return s.status.kind === "error" ? 2 : 3;
+  };
+  return [...list].sort((a, b) => rank(a) - rank(b));
+}
+
+export default function App() {
+  const [snaps, setSnaps] = useState<ProviderSnapshot[]>(demo ? demoSnapshots() : []);
+  const [loading, setLoading] = useState(!demo);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [config, setConfig] = useState<Config>({
+    ...DEFAULT_CONFIG,
+    ...(urlTheme ? { theme: urlTheme } : {}),
+    ...(urlMode ? { displayMode: urlMode } : {}),
+    ...(urlOrient ? { capsuleOrientation: urlOrient } : {}),
+    ...(urlLang ? { lang: urlLang } : {}),
+  });
+  const [now, setNow] = useState(Date.now());
+
+  const lang = resolveLang(config.lang);
+  const t = I18N[lang];
+
+  useEffect(() => {
+    applyTheme(urlTheme ?? config.theme);
+  }, [config.theme]);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const start = () => {
+      setNow(Date.now());
+      if (!timer) {
+        timer = setInterval(() => {
+          if (document.visibilityState === "visible") {
+            setNow(Date.now());
+          }
+        }, 30_000);
+      }
+    };
+    const stop = () => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === "visible") start();
+      else stop();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", start);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("focus", start);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (demo) return;
+    invoke<ProviderSnapshot[]>("get_snapshots")
+      .then((s) => {
+        if (s.length > 0) {
+          setSnaps(s);
+          setLoading(false);
+        }
+      })
+      .catch(() => {});
+
+    invoke<Config>("get_config")
+      .then((c) => {
+        setConfig(c);
+        applyTheme(c.theme);
+      })
+      .catch(() => {});
+
+    const unQuota = listen<ProviderSnapshot[]>("quota-updated", (e) => {
+      setSnaps(e.payload);
+      setLoading(false);
+      setNow(Date.now());
+    });
+    const unCfg = listen<Config>("config-updated", (e) => {
+      setConfig(e.payload);
+      applyTheme(e.payload.theme);
+    });
+
+    return () => {
+      unQuota.then((f) => f());
+      unCfg.then((f) => f());
+    };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (demo) {
+      setSnaps(demoSnapshots());
+      setNow(Date.now());
+      return;
+    }
+    setLoading(true);
+    try {
+      setSnaps(await invoke<ProviderSnapshot[]>("refresh_now"));
+    } finally {
+      setLoading(false);
+      setNow(Date.now());
+    }
+  }, []);
+
+  const toggleDisplayMode = async () => {
+    const nextMode: DisplayMode = config.displayMode === "remaining" ? "used" : "remaining";
+    const next = { ...config, displayMode: nextMode };
+    setConfig(next);
+    if (!demo) {
+      await invoke("save_config", { cfg: next }).catch(() => {});
+    }
+  };
+
+  const toggleLanguage = async () => {
+    const nextLang: LangId = lang === "zh" ? "en" : "zh";
+    const next = { ...config, lang: nextLang };
+    setConfig(next);
+    if (!demo) {
+      await invoke("save_config", { cfg: next }).catch(() => {});
+    }
+  };
+
+  const togglePin = async () => {
+    const next = !config.pinned;
+    setConfig({ ...config, pinned: next });
+    if (!demo) {
+      await invoke("set_pinned", { pinned: next }).catch(() => {});
+    }
+  };
+
+  const toggleCapsule = async () => {
+    const next = { ...config, showCapsule: !config.showCapsule };
+    setConfig(next);
+    if (!demo) {
+      await invoke("save_config", { cfg: next }).catch(() => {});
+    }
+  };
+
+  const closeToTray = () => {
+    if (!demo) {
+      invoke("hide_popover").catch(() => {});
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    el.style.setProperty("--mx", `${e.clientX}px`);
+    el.style.setProperty("--my", `${e.clientY}px`);
+  };
+
+  const sorted = useMemo(() => sortSnapshots(snaps), [snaps]);
+  const active = useMemo(
+    () => sorted.filter((s) => s.status.kind !== "notConfigured"),
+    [sorted],
+  );
+  const inactive = useMemo(
+    () => sorted.filter((s) => s.status.kind === "notConfigured"),
+    [sorted],
+  );
+  const lastFetched = snaps.reduce((m, s) => Math.max(m, s.fetchedAt), 0);
+
+  if (isCapsuleView) {
+    return (
+      <MiniCapsule
+        snaps={active}
+        config={config}
+        inTauri={inTauri}
+        onUpdateConfig={setConfig}
+      />
+    );
+  }
+
+  return (
+    <div className="popover-shell" onPointerMove={handlePointerMove}>
+      <header className="titlebar" data-tauri-drag-region>
+        <div className="title-left" data-tauri-drag-region>
+          <svg width="17" height="17" viewBox="0 0 20 20" className="brand-ring" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.2" stroke="currentColor" strokeOpacity="0.24" strokeWidth="2.4" fill="none" />
+            <path d="M10 2.8 A7.2 7.2 0 1 1 3.7 13.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" fill="none" />
+          </svg>
+          <span className="brand-title" data-tauri-drag-region>QuotaTray</span>
+          <button
+            type="button"
+            className="mode-pill"
+            onClick={toggleDisplayMode}
+            title={t.modeToggleTip}
+          >
+            {config.displayMode === "remaining" ? t.modeRemaining : t.modeUsed}
+          </button>
+          <button
+            type="button"
+            className="mode-pill"
+            onClick={toggleLanguage}
+            title={t.langToggleTip}
+            aria-label="切换语言 / Switch Language"
+          >
+            {t.langPill}
+          </button>
+        </div>
+
+        <div className="title-actions">
+          <button
+            type="button"
+            className={`icon-btn ${loading ? "spinning" : ""}`}
+            onClick={refresh}
+            disabled={loading}
+            title={t.syncNow}
+            aria-label={t.syncNow}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5V5.5H10.5"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            className={`icon-btn ${config.showCapsule ? "active" : ""}`}
+            onClick={toggleCapsule}
+            title={t.toggleDock}
+            aria-label={t.toggleDock}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <rect x="1.8" y="4.8" width="12.4" height="6.4" rx="3.2" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="5.2" cy="8" r="1.2" fill="currentColor" />
+              <circle cx="8" cy="8" r="1.2" fill="currentColor" />
+              <circle cx="10.8" cy="8" r="1.2" fill="currentColor" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            className={`icon-btn ${config.pinned ? "active" : ""}`}
+            onClick={togglePin}
+            title={config.pinned ? t.pinnedTip : t.unpinnedTip}
+            aria-label={t.pinAria}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M9.8 2.5L13.5 6.2L11.2 8.5L11.7 11.3L10.3 12.7L7.5 9.9L3.5 13.9M6.1 8.5L3.3 5.7L4.7 4.3L7.5 4.8L9.8 2.5Z"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            className={`icon-btn ${drawerOpen ? "active" : ""}`}
+            onClick={() => setDrawerOpen(!drawerOpen)}
+            title={drawerOpen ? t.backToList : t.openSettings}
+            aria-label={t.settingsAria}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <circle cx="8" cy="8" r="2.2" stroke="currentColor" strokeWidth="1.5" />
+              <path
+                d="M8 1.8V3.2M8 12.8V14.2M1.8 8H3.2M12.8 8H14.2M3.6 3.6L4.6 4.6M11.4 11.4L12.4 12.4M12.4 3.6L11.4 4.6M4.6 11.4L3.6 12.4"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+
+          {inTauri && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={closeToTray}
+              title={t.hideToTray}
+              aria-label={t.hideToTray}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {drawerOpen ? (
+        <Settings
+          initial={config}
+          inactive={inactive}
+          demo={demo}
+          onThemePreview={applyTheme}
+          onLangPreview={(nextLang) => setConfig((prev) => ({ ...prev, lang: nextLang }))}
+          onCancel={() => {
+            applyTheme(config.theme);
+            setDrawerOpen(false);
+          }}
+          onSaved={(next) => {
+            setConfig(next);
+            applyTheme(next.theme);
+            setDrawerOpen(false);
+            refresh();
+          }}
+        />
+      ) : (
+        <>
+          <main className="cards-scroll">
+            {loading && active.length === 0 && (
+              <div className="empty-state">{t.syncingEmpty}</div>
+            )}
+
+            {active.map((s) => (
+              <ProviderCard
+                key={s.id}
+                snap={s}
+                now={now}
+                warn={config.warnPercent}
+                critical={config.criticalPercent}
+                displayMode={config.displayMode}
+                lang={lang}
+              />
+            ))}
+
+            {!loading && active.length === 0 && (
+              <div className="empty-state">
+                <p>{t.noActiveChannels}</p>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => setDrawerOpen(true)}
+                >
+                  {t.addPlanBtn}
+                </button>
+              </div>
+            )}
+          </main>
+
+          <footer className="statusbar">
+            <span>
+              {lastFetched > 0
+                ? t.syncedAt(
+                    new Date(lastFetched).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                    }),
+                  )
+                : t.readyStatus}
+            </span>
+            <span>{t.onlineLocalCount(active.filter((s) => s.status.kind === "ok").length)}</span>
+          </footer>
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,18 @@
+name: New Quota Provider Request / 申请支持新渠道
+description: Request support for a new AI IDE, Coding Plan, CLI, or API relay / 申请接入新的 AI 编程工具、套餐或中转站额度
+labels: ["enhancement", "provider"]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Provider or Plan Name / 工具或套餐名称
+      placeholder: "e.g. Windsurf / Baidu Comate / Volcengine Coding Plan"
+    validations:
+      required: true
+  - type: textarea
+    id: endpoint
+    attributes:
+      label: Quota API or Local State File Hint / 额度接口或本地状态线索（如有）
+      description: Official docs URL, sanitized JSON response shape, or local config path (never include real tokens!).
+    validations:
+      required: false

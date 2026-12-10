@@ -1,0 +1,79 @@
+export interface QuotaWindow {
+  id: string;
+  label: string;
+  usedPercent: number | null;
+  resetsAt: number | null;
+  windowSeconds: number | null;
+  detail: string | null;
+}
+
+export type ProviderStatus =
+  | { kind: "ok" }
+  | { kind: "notConfigured"; hint: string }
+  | { kind: "error"; message: string };
+
+export interface ProviderSnapshot {
+  id: string;
+  name: string;
+  category: "ide" | "cli" | "codingPlan" | "balance" | "gateway" | string;
+  plan: string | null;
+  source: string;
+  status: ProviderStatus;
+  windows: QuotaWindow[];
+  fetchedAt: number;
+  stale?: boolean;
+  staleReason?: string | null;
+}
+
+export type AccountType =
+  | "glm"
+  | "minimax"
+  | "kimi-code"
+  | "newapi"
+  | "deepseek"
+  | "siliconflow"
+  | "openrouter"
+  | "moonshot";
+
+export interface CustomAccount {
+  type: AccountType;
+  name?: string | null;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  apiKeyEnv?: string | null;
+}
+
+export type ThemeId =
+  | "obsidian-glass"
+  | "frost-glass"
+  | "antigravity-dark"
+  | "claude-light"
+  | "claude-dark"
+  | "system";
+
+export type DisplayMode = "remaining" | "used";
+export type CapsuleOrientation = "horizontal" | "vertical";
+export type LangId = "zh" | "en" | "system";
+
+export interface Config {
+  theme: ThemeId;
+  lang: LangId;
+  displayMode: DisplayMode;
+  pollMinutes: number;
+  warnPercent: number;
+  criticalPercent: number;
+  pinned: boolean;
+  showCapsule: boolean;
+  capsuleOrientation: CapsuleOrientation;
+  capsuleGhost: boolean;
+  hotkey: string;
+  autoDiscover: boolean;
+  disabled: string[];
+  cursorToken?: string | null;
+  traeToken?: string | null;
+  traeRegion: string;
+  qoderToken?: string | null;
+  qoderRegion: string;
+  codebuddyToken?: string | null;
+  accounts: CustomAccount[];
+}

@@ -1,0 +1,170 @@
+import type { LangId, ThemeId } from "./types";
+
+export type ResolvedLang = "zh" | "en";
+
+export function resolveLang(lang: LangId | undefined): ResolvedLang {
+  if (lang === "en") return "en";
+  if (lang === "zh" || !lang) return "zh";
+  const nav = typeof navigator !== "undefined" ? (navigator.language || "").toLowerCase() : "zh";
+  return nav.startsWith("zh") ? "zh" : "en";
+}
+
+const EXACT_LABELS_EN: Record<string, string> = {
+  "智谱 GLM Coding": "Zhipu GLM Coding",
+  "智谱 GLM": "Zhipu GLM",
+  "硅基流动": "SiliconFlow",
+  "配置文件": "Config File",
+  "5 小时窗口": "5h Window",
+  "每周总限额": "Weekly Limit",
+  "5 小时 Token 限额": "5h Token Limit",
+  "每周 Token 限额": "Weekly Token Limit",
+  "MCP 月度工具额度": "Monthly MCP Quota",
+  "5 小时 Prompt 限额": "5h Prompt Limit",
+  "每周 Prompt 限额": "Weekly Prompt Limit",
+  "Fast 请求": "Fast Requests",
+  "月度 Credits": "Monthly Credits",
+  "网关状态": "Gateway Status",
+  "本地工作台": "Local Workspace",
+  "客户端状态": "Client Status",
+  "账号状态": "Account Status",
+  "GLM Coding 套餐": "GLM Coding Plan",
+  "无限令牌额度": "Unlimited Quota",
+  "令牌额度": "Token Quota",
+  "月度配额": "Monthly Quota",
+  "每日配额": "Daily Quota",
+  "Premium 请求": "Premium Requests",
+};
+
+/**
+ * Translates backend-emitted Chinese provider names, window labels, details, and hints into English on the fly
+ * so toggling `中 / EN` works instantaneously in 0ms without re-fetching network APIs.
+ */
+export function localizeBackendText(text: string | null | undefined, lang: ResolvedLang): string {
+  if (!text) return "";
+  if (lang === "zh") return text;
+  if (EXACT_LABELS_EN[text]) return EXACT_LABELS_EN[text];
+
+  let out = text;
+  out = out.replace(/^周限\s*\((.+)\)$/, "Weekly ($1)");
+  out = out.replace(/^可用余额\s*(.+)$/, "Balance $1");
+  out = out.replace(/·\s*在线网关/g, "· Local Gateway");
+  out = out.replace(/Free 账号/g, "Free Account");
+  out = out.replace(/^剩余\s*([\d.,]+)\s*\/\s*([\d.,]+)$/, "$1 / $2 left");
+  out = out.replace(/^已用\s*([\d.,]+)\s*\/\s*([\d.,]+)$/, "$1 / $2 used");
+  out = out.replace(/^已用\s*(\$[\d.,]+)$/, "$1 used");
+  out = out.replace(
+    /^在线\s*(\d+ms)\s*·\s*(\d+)\s*模型\s*·\s*当前\s*(.+)$/,
+    "Online $1 · $2 models · $3",
+  );
+  out = out.replace(/^在线\s*(\d+ms)\s*·\s*(\d+)\s*模型$/, "Online $1 · $2 models");
+  out = out.replace(/Credits 模式 · 设置填 Token 可查细项余量/g, "Credits mode · Add token in Settings for details");
+  out = out.replace(/已登录 · 设置填 PAT 可查 Credits/g, "Signed in · Add PAT in Settings for Credits");
+  out = out.replace(/已登录 · 当前账号未开通 Coding Plan/g, "Signed in · No active Coding Plan");
+  out = out.replace(/已就绪 · 累计 (\d+) 个会话/g, "Ready · $1 local sessions");
+  out = out.replace(/已安装并就绪/g, "Installed & ready");
+  out = out.replace(/已登录 ZCode/g, "Signed into ZCode");
+  out = out.replace(/未找到 (.+)/g, "Not found: $1");
+  out = out.replace(/未检测到 (.+)/g, "Not detected: $1");
+  return out;
+}
+
+export function themeLabel(id: ThemeId, lang: ResolvedLang): string {
+  const map: Record<ThemeId, [string, string]> = {
+    "obsidian-glass": ["暗晶毛玻璃", "Obsidian Glass"],
+    "frost-glass": ["白霜毛玻璃", "Frost Glass"],
+    "antigravity-dark": ["反重力深色", "Antigravity Dark"],
+    "claude-light": ["Claude 暖白", "Claude Light"],
+    "claude-dark": ["Claude 暖黑", "Claude Dark"],
+    system: ["跟随系统", "System"],
+  };
+  return lang === "en" ? map[id][1] : map[id][0];
+}
+
+export const I18N = {
+  zh: {
+    modeRemaining: "剩余 %",
+    modeUsed: "已用 %",
+    modeToggleTip: "点击切换「剩余电量 %」与「累计已用 %」",
+    langPill: "EN",
+    langToggleTip: "Switch language to English",
+    syncNow: "立即同步额度",
+    toggleDock: "切换桌面多图标胶囊条",
+    pinnedTip: "已固定（失焦不自动收起）",
+    unpinnedTip: "固定在桌面",
+    pinAria: "固定面板",
+    backToList: "返回额度列表",
+    openSettings: "偏好设置与渠道配置",
+    settingsAria: "设置",
+    hideToTray: "收起至托盘",
+    syncingEmpty: "正在同步本机 AI 额度…",
+    noActiveChannels: "尚未检测到已激活的额度渠道",
+    addPlanBtn: "添加套餐或 API Key",
+    syncedAt: (time: string) => `同步于 ${time}`,
+    readyStatus: "准备就绪",
+    onlineLocalCount: (n: number) => `${n} 渠道在线 · 仅本地直连`,
+    cachedBadge: "缓存",
+    cachedTip: "当前显示上次有效缓存",
+    connectedNoDetail: "已连接，暂无配额明细",
+    resetsInPrefix: (dur: string) => `${dur}后重置 · `,
+    pctRemaining: (pct: string) => `剩余 ${pct}`,
+    pctUsed: (pct: string) => `已用 ${pct}`,
+    paceTickTip: (isRem: boolean, pct: number) =>
+      `时间基准线 (${isRem ? `理想余量 ${pct}%` : `时间已过 ${pct}%`})`,
+    depletionForecast: (dur: string) => `按当前速率预计 ${dur}后提前耗尽`,
+    dockOnlineShort: "在线",
+    dockOpenQuotaTray: "打开 QuotaTray",
+    dockSlotTip: (name: string, isRem: boolean, badge: string) =>
+      `${name} (${isRem ? "剩余" : "已用"} ${badge}) · 点击展开`,
+    dockGhostOnTip: "编码防挡避让已开启（鼠标移入变半透明）",
+    dockGhostOffTip: "开启编码防挡半透明避让",
+    dockGhostAria: "切换防挡避让",
+    dockFlipToH: "切换为横向胶囊条",
+    dockFlipToV: "切换为纵向侧边条",
+    dockFlipAria: "切换横竖方向",
+    dockExpandTip: "展开完整额度面板",
+    dockExpandAria: "展开额度面板",
+  },
+  en: {
+    modeRemaining: "Left %",
+    modeUsed: "Used %",
+    modeToggleTip: "Click to toggle Remaining % vs Used %",
+    langPill: "中",
+    langToggleTip: "切换界面语言为简体中文",
+    syncNow: "Refresh Quotas",
+    toggleDock: "Toggle Desktop Dock Strip",
+    pinnedTip: "Pinned (stays open on blur)",
+    unpinnedTip: "Pin to Desktop",
+    pinAria: "Pin Panel",
+    backToList: "Back to Quotas",
+    openSettings: "Preferences & Providers",
+    settingsAria: "Settings",
+    hideToTray: "Hide to Tray",
+    syncingEmpty: "Syncing local AI quotas…",
+    noActiveChannels: "No active quota channels detected yet",
+    addPlanBtn: "Add Plan or API Key",
+    syncedAt: (time: string) => `Synced ${time}`,
+    readyStatus: "Ready",
+    onlineLocalCount: (n: number) => `${n} active · 100% local`,
+    cachedBadge: "Cached",
+    cachedTip: "Showing last valid cached snapshot",
+    connectedNoDetail: "Connected · No quota breakdown",
+    resetsInPrefix: (dur: string) => `Resets in ${dur} · `,
+    pctRemaining: (pct: string) => `${pct} left`,
+    pctUsed: (pct: string) => `${pct} used`,
+    paceTickTip: (isRem: boolean, pct: number) =>
+      `Pace marker (${isRem ? `ideal left ${pct}%` : `time elapsed ${pct}%`})`,
+    depletionForecast: (dur: string) => `At current pace, depletes ~${dur} early`,
+    dockOnlineShort: "ON",
+    dockOpenQuotaTray: "Open QuotaTray",
+    dockSlotTip: (name: string, isRem: boolean, badge: string) =>
+      `${name} (${badge} ${isRem ? "left" : "used"}) · Click to expand`,
+    dockGhostOnTip: "Ghost dodge ON (fades on hover so code stays visible)",
+    dockGhostOffTip: "Enable coding ghost dodge on hover",
+    dockGhostAria: "Toggle ghost dodge",
+    dockFlipToH: "Switch to Horizontal Dock",
+    dockFlipToV: "Switch to Vertical Side Strip",
+    dockFlipAria: "Flip dock orientation",
+    dockExpandTip: "Expand full quota panel",
+    dockExpandAria: "Expand quota panel",
+  },
+} as const;

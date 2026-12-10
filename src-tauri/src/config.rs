@@ -1,0 +1,230 @@
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// User configuration stored at `~/.quotatray/config.json` (overridable via `QUOTATRAY_HOME`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Config {
+    /// "obsidian-glass" | "frost-glass" | "antigravity-dark" | "claude-light" | "claude-dark" | "system"
+    pub theme: String,
+    /// "zh" | "en" | "system"
+    pub lang: String,
+    /// "remaining" (battery-style remaining %) or "used"
+    pub display_mode: String,
+    pub poll_minutes: u64,
+    pub warn_percent: f64,
+    pub critical_percent: f64,
+    /// Keep popover open when focus leaves the window.
+    pub pinned: bool,
+    /// Show the always-on-top multi-agent desktop dock strip capsule.
+    pub show_capsule: bool,
+    /// "horizontal" | "vertical"
+    pub capsule_orientation: String,
+    /// Fade dock capsule to ghost opacity on mouse hover so it never blocks coding.
+    pub capsule_ghost: bool,
+    /// Global shortcut to toggle the tray popover.
+    pub hotkey: String,
+    /// Automatically read-only scan `~/.cc-switch/cc-switch.db` and CLI configs for upstream quotas.
+    pub auto_discover: bool,
+    /// Provider IDs explicitly switched off by the user.
+    pub disabled: Vec<String>,
+    /// Optional pasted tokens for IDEs that encrypt local state DBs.
+    pub cursor_token: Option<String>,
+    pub trae_token: Option<String>,
+    /// "cn" (api.trae.com.cn) or "global" (api.trae.ai)
+    pub trae_region: String,
+    pub qoder_token: Option<String>,
+    /// "cn" (qoder.com.cn) or "global" (qoder.com)
+    pub qoder_region: String,
+    pub codebuddy_token: Option<String>,
+    /// Coding Plan & API Balance accounts (backwards-compatible with v0.1 `balances`).
+    #[serde(alias = "balances")]
+    pub accounts: Vec<CustomAccount>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: "obsidian-glass".into(),
+            lang: "zh".into(),
+            display_mode: "remaining".into(),
+            poll_minutes: 3,
+            warn_percent: 80.0,
+            critical_percent: 95.0,
+            pinned: false,
+            show_capsule: true,
+            capsule_orientation: "horizontal".into(),
+            capsule_ghost: true,
+            hotkey: "Alt+Q".into(),
+            auto_discover: true,
+            disabled: vec![],
+            cursor_token: None,
+            trae_token: None,
+            trae_region: "cn".into(),
+            qoder_token: None,
+            qoder_region: "cn".into(),
+            codebuddy_token: None,
+            accounts: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomAccount {
+    /// glm | minimax | kimi-code | newapi | deepseek | moonshot | openrouter | siliconflow
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+}
+
+impl CustomAccount {
+    pub fn resolve_key(&self) -> Option<String> {
+        if let Some(env) = &self.api_key_env
+            && !env.trim().is_empty()
+            && let Ok(v) = std::env::var(env.trim())
+            && !v.trim().is_empty()
+        {
+            return Some(v.trim().to_string());
+        }
+        self.api_key
+            .as_ref()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+    }
+}
+
+pub fn app_home_dir() -> PathBuf {
+    if let Some(override_dir) = std::env::var_os("QUOTATRAY_HOME") {
+        let p = PathBuf::from(override_dir);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".quotatray")
+}
+
+pub fn config_path() -> PathBuf {
+    app_home_dir().join("config.json")
+}
+
+pub fn claude_statusline_cache_path() -> PathBuf {
+    app_home_dir().join("claude-statusline.json")
+}
+
+pub fn load() -> Result<Config, String> {
+    load_from(&config_path())
+}
+
+pub fn load_from(path: &Path) -> Result<Config, String> {
+    if !path.exists() {
+        return Ok(Config::default());
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("读取配置 {} 失败: {e}", path.display()))?;
+    parse(&text).map_err(|e| format!("配置 {} 格式错误: {e}", path.display()))
+}
+
+pub fn parse(text: &str) -> Result<Config, serde_json::Error> {
+    let text = text.trim_start_matches('\u{feff}');
+    let mut cfg: Config = serde_json::from_str(text)?;
+    cfg.poll_minutes = cfg.poll_minutes.clamp(1, 60);
+    cfg.warn_percent = cfg.warn_percent.clamp(5.0, 99.0);
+    cfg.critical_percent = cfg.critical_percent.clamp(cfg.warn_percent + 1.0, 100.0);
+    if !matches!(
+        cfg.theme.as_str(),
+        "obsidian-glass" | "frost-glass" | "antigravity-dark" | "claude-light" | "claude-dark" | "system"
+    ) {
+        cfg.theme = "obsidian-glass".into();
+    }
+    if !matches!(cfg.display_mode.as_str(), "remaining" | "used") {
+        cfg.display_mode = "remaining".into();
+    }
+    if !matches!(cfg.capsule_orientation.as_str(), "horizontal" | "vertical") {
+        cfg.capsule_orientation = "horizontal".into();
+    }
+    if !matches!(cfg.lang.as_str(), "zh" | "en" | "system") {
+        cfg.lang = "zh".into();
+    }
+    Ok(cfg)
+}
+
+impl Config {
+    pub fn is_en(&self) -> bool {
+        match self.lang.as_str() {
+            "en" => true,
+            "system" => std::env::var("LANG")
+                .ok()
+                .is_some_and(|l| !l.to_lowercase().starts_with("zh")),
+            _ => false,
+        }
+    }
+}
+
+pub fn save(cfg: &Config) -> Result<(), String> {
+    save_to(&config_path(), cfg)
+}
+
+/// Atomic write via sibling temporary file + replace so crashes never leave a truncated JSON file.
+pub fn save_to(path: &Path, cfg: &Config) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("创建目录 {} 失败: {e}", dir.display()))?;
+    }
+    let text = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    atomic_write(path, &(text + "\n"))
+}
+
+pub fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, content.as_bytes())
+        .map_err(|e| format!("写入临时文件 {} 失败: {e}", tmp.display()))?;
+    if let Err(_rename_err) = std::fs::rename(&tmp, path) {
+        // On Windows, std::fs::rename can fail if destination is momentarily locked by AV; fallback copy+remove.
+        std::fs::copy(&tmp, path)
+            .map_err(|e| format!("更新文件 {} 失败: {e}", path.display()))?;
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_and_legacy_balances_config_parses() {
+        let c = parse(
+            r#"{"pollMinutes": 0, "theme": "unknown", "balances":[{"type":"newapi","name":"relay","baseUrl":"https://x","apiKey":" sk-1 "}]}"#,
+        )
+        .unwrap();
+        assert_eq!(c.poll_minutes, 1);
+        assert_eq!(c.theme, "obsidian-glass");
+        assert_eq!(c.accounts.len(), 1);
+        assert_eq!(c.accounts[0].resolve_key().as_deref(), Some("sk-1"));
+    }
+
+    #[test]
+    fn atomic_save_and_reload_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("qt-cfg-test-{}", std::process::id()));
+        let path = dir.join("config.json");
+        let cfg = Config {
+            theme: "claude-light".into(),
+            pinned: true,
+            ..Default::default()
+        };
+        save_to(&path, &cfg).unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded, cfg);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

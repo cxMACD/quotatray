@@ -1,0 +1,552 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { AccountType, Config, CustomAccount, LangId, ProviderSnapshot, ThemeId } from "./types";
+import { localizeBackendText, resolveLang, themeLabel } from "./i18n";
+
+export const DEFAULT_CONFIG: Config = {
+  theme: "obsidian-glass",
+  lang: "zh",
+  displayMode: "remaining",
+  pollMinutes: 3,
+  warnPercent: 80,
+  criticalPercent: 95,
+  pinned: false,
+  showCapsule: true,
+  capsuleOrientation: "horizontal",
+  capsuleGhost: true,
+  hotkey: "Alt+Q",
+  autoDiscover: true,
+  disabled: [],
+  cursorToken: null,
+  traeToken: null,
+  traeRegion: "cn",
+  qoderToken: null,
+  qoderRegion: "cn",
+  codebuddyToken: null,
+  accounts: [],
+};
+
+const BUILTIN_CHANNELS: readonly [string, string, string][] = [
+  ["antigravity", "Antigravity (反重力)", "Antigravity"],
+  ["trae", "Trae / Trae CN", "Trae / Trae CN"],
+  ["qoder", "Qoder / Qoder CN", "Qoder / Qoder CN"],
+  ["zcode", "智谱 ZCode", "Zhipu ZCode"],
+  ["codebuddy", "WorkBuddy / CodeBuddy", "WorkBuddy / CodeBuddy"],
+  ["claude", "Claude Code", "Claude Code"],
+  ["codex", "OpenAI Codex", "OpenAI Codex"],
+  ["cursor", "Cursor", "Cursor"],
+  ["copilot", "GitHub Copilot", "GitHub Copilot"],
+  ["gemini", "Gemini CLI", "Gemini CLI"],
+  ["kimi-code", "Kimi Code", "Kimi Code"],
+];
+
+const ACCOUNT_TYPES: { value: AccountType; zh: string; en: string; needsBase: boolean; placeholder?: string }[] = [
+  { value: "glm", zh: "智谱 GLM Coding Plan", en: "Zhipu GLM Coding Plan", needsBase: false },
+  { value: "minimax", zh: "MiniMax Coding Plan", en: "MiniMax Coding Plan", needsBase: false },
+  { value: "kimi-code", zh: "Kimi Code 编程套餐", en: "Kimi Code Plan", needsBase: false },
+  { value: "newapi", zh: "New-API / One-API 中转站", en: "New-API / One-API Relay", needsBase: true, placeholder: "https://relay.example.com" },
+  { value: "deepseek", zh: "DeepSeek 余额", en: "DeepSeek Balance", needsBase: false },
+  { value: "siliconflow", zh: "硅基流动余额", en: "SiliconFlow Balance", needsBase: false },
+  { value: "openrouter", zh: "OpenRouter Credits", en: "OpenRouter Credits", needsBase: false },
+  { value: "moonshot", zh: "Moonshot 按量余额", en: "Moonshot Balance", needsBase: false },
+];
+
+const THEME_IDS: ThemeId[] = [
+  "obsidian-glass",
+  "frost-glass",
+  "antigravity-dark",
+  "claude-light",
+  "claude-dark",
+  "system",
+];
+
+export function Settings({
+  initial,
+  inactive,
+  demo,
+  onThemePreview,
+  onLangPreview,
+  onSaved,
+  onCancel,
+}: {
+  initial: Config | null;
+  inactive: ProviderSnapshot[];
+  demo: boolean;
+  onThemePreview: (theme: ThemeId) => void;
+  onLangPreview?: (lang: LangId) => void;
+  onSaved: (c: Config) => void;
+  onCancel: () => void;
+}) {
+  const [cfg, setCfg] = useState<Config>(initial ?? DEFAULT_CONFIG);
+  const [autostart, setAutostart] = useState(false);
+  const [showIdeTokens, setShowIdeTokens] = useState(false);
+  const [showInactive, setShowInactive] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const lang = resolveLang(cfg.lang);
+  const isEn = lang === "en";
+
+  useEffect(() => {
+    if (demo) return;
+    invoke<boolean>("get_autostart").then(setAutostart).catch(() => {});
+  }, [demo]);
+
+  const updateAccount = (idx: number, patch: Partial<CustomAccount>) => {
+    setCfg({
+      ...cfg,
+      accounts: cfg.accounts.map((a, i) => (i === idx ? { ...a, ...patch } : a)),
+    });
+  };
+
+  const addPreset = (type: AccountType) => {
+    setCfg({
+      ...cfg,
+      accounts: [...cfg.accounts, { type }],
+    });
+  };
+
+  const toggleChannel = (id: string) => {
+    setCfg({
+      ...cfg,
+      disabled: cfg.disabled.includes(id)
+        ? cfg.disabled.filter((d) => d !== id)
+        : [...cfg.disabled, id],
+    });
+  };
+
+  const handleTheme = (theme: ThemeId) => {
+    setCfg({ ...cfg, theme });
+    onThemePreview(theme);
+  };
+
+  const handleLang = (nextLang: LangId) => {
+    setCfg({ ...cfg, lang: nextLang });
+    onLangPreview?.(nextLang);
+  };
+
+  const toggleAutostart = async (next: boolean) => {
+    setAutostart(next);
+    if (!demo) {
+      try {
+        const actual = await invoke<boolean>("set_autostart", { enabled: next });
+        setAutostart(actual);
+      } catch (e) {
+        setError(String(e));
+      }
+    }
+  };
+
+  const save = async () => {
+    setError(null);
+    if (!Number.isFinite(cfg.warnPercent) || !Number.isFinite(cfg.criticalPercent)) {
+      setError(isEn ? "Thresholds must be valid numbers" : "阈值请输入有效数字");
+      return;
+    }
+    if (cfg.warnPercent >= cfg.criticalPercent) {
+      setError(isEn ? "Warning threshold must be lower than Critical threshold" : "预警阈值需小于临界阈值");
+      return;
+    }
+    const missingBase = cfg.accounts.findIndex(
+      (a) => a.type === "newapi" && !a.baseUrl?.trim(),
+    );
+    if (missingBase >= 0) {
+      setError(
+        isEn
+          ? `Relay account #${missingBase + 1} requires a Base URL`
+          : `第 ${missingBase + 1} 个中转站账户需填写 Base URL`,
+      );
+      return;
+    }
+    if (demo) {
+      onSaved(cfg);
+      return;
+    }
+    setSaving(true);
+    try {
+      await invoke("save_config", { cfg });
+      onSaved(cfg);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="drawer">
+      <div className="drawer-scroll">
+        <section className="s-group">
+          <div className="s-title">{isEn ? "Appearance & Language" : "材质、外观与语言"}</div>
+          <div className="theme-grid three-col">
+            {THEME_IDS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                className={`theme-pill ${cfg.theme === id ? "active" : ""}`}
+                onClick={() => handleTheme(id)}
+              >
+                {themeLabel(id, lang)}
+              </button>
+            ))}
+          </div>
+
+          <div className="mode-row">
+            <span>{isEn ? "Language" : "界面语言"}</span>
+            <div className="seg-pair">
+              <button
+                type="button"
+                className={`seg-btn ${cfg.lang === "zh" ? "active" : ""}`}
+                onClick={() => handleLang("zh")}
+              >
+                简体中文
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${cfg.lang === "en" ? "active" : ""}`}
+                onClick={() => handleLang("en")}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${cfg.lang === "system" ? "active" : ""}`}
+                onClick={() => handleLang("system")}
+              >
+                {isEn ? "Auto" : "跟随系统"}
+              </button>
+            </div>
+          </div>
+
+          <div className="mode-row">
+            <span>{isEn ? "Metric Mode" : "数值展示习惯"}</span>
+            <div className="seg-pair">
+              <button
+                type="button"
+                className={`seg-btn ${cfg.displayMode === "remaining" ? "active" : ""}`}
+                onClick={() => setCfg({ ...cfg, displayMode: "remaining" })}
+              >
+                {isEn ? "Remaining %" : "电量剩余 %"}
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${cfg.displayMode === "used" ? "active" : ""}`}
+                onClick={() => setCfg({ ...cfg, displayMode: "used" })}
+              >
+                {isEn ? "Used %" : "累计已用 %"}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="s-group">
+          <div className="s-title">{isEn ? "Desktop Dock Strip" : "桌面配额胶囊条 (Dock Strip)"}</div>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={cfg.showCapsule}
+              onChange={(e) => setCfg({ ...cfg, showCapsule: e.target.checked })}
+            />
+            <span>{isEn ? "Show always-on-top multi-agent dock strip" : "在桌面常驻多图标配额胶囊条"}</span>
+          </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={cfg.capsuleGhost}
+              onChange={(e) => setCfg({ ...cfg, capsuleGhost: e.target.checked })}
+            />
+            <span>{isEn ? "Coding ghost dodge (auto-fade on hover)" : "编码防挡幽灵避让（鼠标移入自动半透明）"}</span>
+          </label>
+          <div className="mode-row">
+            <span>{isEn ? "Orientation" : "排列方向"}</span>
+            <div className="seg-pair">
+              <button
+                type="button"
+                className={`seg-btn ${cfg.capsuleOrientation === "horizontal" ? "active" : ""}`}
+                onClick={() => setCfg({ ...cfg, capsuleOrientation: "horizontal" })}
+              >
+                {isEn ? "Horizontal" : "横向胶囊条"}
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${cfg.capsuleOrientation === "vertical" ? "active" : ""}`}
+                onClick={() => setCfg({ ...cfg, capsuleOrientation: "vertical" })}
+              >
+                {isEn ? "Vertical" : "纵向侧边条"}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="s-group">
+          <div className="s-title">{isEn ? "Coding Plans & API Balances" : "Coding Plan 与 API 余额"}</div>
+          <div className="preset-chips">
+            <button type="button" className="chip-add" onClick={() => addPreset("glm")}>
+              {isEn ? "+ Zhipu GLM" : "+ 智谱 GLM"}
+            </button>
+            <button type="button" className="chip-add" onClick={() => addPreset("minimax")}>+ MiniMax</button>
+            <button type="button" className="chip-add" onClick={() => addPreset("kimi-code")}>+ Kimi Code</button>
+            <button type="button" className="chip-add" onClick={() => addPreset("newapi")}>
+              {isEn ? "+ Relay" : "+ 中转站"}
+            </button>
+            <button type="button" className="chip-add" onClick={() => addPreset("deepseek")}>+ DeepSeek</button>
+            <button type="button" className="chip-add" onClick={() => addPreset("siliconflow")}>
+              {isEn ? "+ SiliconFlow" : "+ 硅基流动"}
+            </button>
+          </div>
+
+          {cfg.accounts.map((acc, i) => {
+            const meta = ACCOUNT_TYPES.find((x) => x.value === acc.type);
+            return (
+              <div className="acc-box" key={i}>
+                <div className="acc-head">
+                  <select
+                    value={acc.type}
+                    onChange={(e) => updateAccount(i, { type: e.target.value as AccountType })}
+                  >
+                    {ACCOUNT_TYPES.map((t) => (
+                      <option key={t.value} value={t.value}>{isEn ? t.en : t.zh}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-text danger"
+                    onClick={() => setCfg({ ...cfg, accounts: cfg.accounts.filter((_, j) => j !== i) })}
+                  >
+                    {isEn ? "Remove" : "移除"}
+                  </button>
+                </div>
+                <input
+                  placeholder={isEn ? "Custom display name (optional)" : "自定义名称（可选）"}
+                  value={acc.name ?? ""}
+                  onChange={(e) => updateAccount(i, { name: e.target.value || null })}
+                />
+                {(meta?.needsBase || acc.type === "glm" || acc.type === "minimax") && (
+                  <input
+                    placeholder={
+                      meta?.placeholder ??
+                      (isEn ? "Optional custom endpoint URL" : "可选自定义域名（默认国内官方端点）")
+                    }
+                    value={acc.baseUrl ?? ""}
+                    onChange={(e) => updateAccount(i, { baseUrl: e.target.value || null })}
+                  />
+                )}
+                <input
+                  type="password"
+                  placeholder={isEn ? "API Key (stored locally only)" : "API Key（仅保存在本机）"}
+                  value={acc.apiKey ?? ""}
+                  onChange={(e) => updateAccount(i, { apiKey: e.target.value || null })}
+                />
+              </div>
+            );
+          })}
+        </section>
+
+        <section className="s-group">
+          <button
+            type="button"
+            className="collapse-btn"
+            onClick={() => setShowIdeTokens(!showIdeTokens)}
+          >
+            <span>
+              {isEn
+                ? "IDE Quota Tokens (Trae / Qoder / WorkBuddy / Cursor)"
+                : "IDE 细项额度令牌（Trae / Qoder / WorkBuddy / Cursor）"}
+            </span>
+            <span>{showIdeTokens ? "▾" : "▸"}</span>
+          </button>
+          {showIdeTokens && (
+            <div className="ide-tokens">
+              <div className="token-item">
+                <div className="token-row">
+                  <span>Trae Token</span>
+                  <select
+                    value={cfg.traeRegion}
+                    onChange={(e) => setCfg({ ...cfg, traeRegion: e.target.value })}
+                  >
+                    <option value="cn">{isEn ? "CN (trae.com.cn)" : "国内版 (trae.com.cn)"}</option>
+                    <option value="global">{isEn ? "Global (trae.ai)" : "国际版 (trae.ai)"}</option>
+                  </select>
+                </div>
+                <input
+                  type="password"
+                  placeholder={
+                    isEn
+                      ? "Paste Cloud-IDE-JWT for Pro / Extra Pack breakdown"
+                      : "粘贴 Cloud-IDE-JWT 可查 Pro / 加油包精确余量"
+                  }
+                  value={cfg.traeToken ?? ""}
+                  onChange={(e) => setCfg({ ...cfg, traeToken: e.target.value || null })}
+                />
+              </div>
+
+              <div className="token-item">
+                <div className="token-row">
+                  <span>Qoder PAT</span>
+                  <select
+                    value={cfg.qoderRegion}
+                    onChange={(e) => setCfg({ ...cfg, qoderRegion: e.target.value })}
+                  >
+                    <option value="cn">{isEn ? "CN (qoder.com.cn)" : "国内版 (qoder.com.cn)"}</option>
+                    <option value="global">{isEn ? "Global (qoder.com)" : "国际版 (qoder.com)"}</option>
+                  </select>
+                </div>
+                <input
+                  type="password"
+                  placeholder={
+                    isEn ? "Paste Qoder PAT / Session Token for Credits" : "粘贴 Qoder PAT / Session Token 查 Credits"
+                  }
+                  value={cfg.qoderToken ?? ""}
+                  onChange={(e) => setCfg({ ...cfg, qoderToken: e.target.value || null })}
+                />
+              </div>
+
+              <div className="token-item">
+                <span>WorkBuddy / CodeBuddy Token</span>
+                <input
+                  type="password"
+                  placeholder={isEn ? "Paste Bearer Token for monthly Credits" : "粘贴 Bearer Token 查询月度 Credits"}
+                  value={cfg.codebuddyToken ?? ""}
+                  onChange={(e) => setCfg({ ...cfg, codebuddyToken: e.target.value || null })}
+                />
+              </div>
+
+              <div className="token-item">
+                <span>Cursor Session Token</span>
+                <input
+                  type="password"
+                  placeholder={isEn ? "Paste WorkosCursorSessionToken or JWT" : "粘贴 WorkosCursorSessionToken 或 JWT"}
+                  value={cfg.cursorToken ?? ""}
+                  onChange={(e) => setCfg({ ...cfg, cursorToken: e.target.value || null })}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="s-group">
+          <div className="s-title">{isEn ? "Channels & Automation" : "监控渠道与自动化"}</div>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={cfg.autoDiscover}
+              onChange={(e) => setCfg({ ...cfg, autoDiscover: e.target.checked })}
+            />
+            <span>
+              {isEn
+                ? "Auto-discover cc-switch & CLI upstream gateway quotas (read-only)"
+                : "自动只读识别 cc-switch 与 CLI 上游网关额度"}
+            </span>
+          </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={autostart}
+              onChange={(e) => toggleAutostart(e.target.checked)}
+            />
+            <span>{isEn ? "Launch at Windows login in system tray" : "开机自动启动并常驻托盘"}</span>
+          </label>
+
+          <div className="channel-grid">
+            {BUILTIN_CHANNELS.map(([id, zhLabel, enLabel]) => (
+              <label key={id} className="check-row compact">
+                <input
+                  type="checkbox"
+                  checked={!cfg.disabled.includes(id)}
+                  onChange={() => toggleChannel(id)}
+                />
+                <span>{isEn ? enLabel : zhLabel}</span>
+              </label>
+            ))}
+          </div>
+        </section>
+
+        <section className="s-group">
+          <div className="s-title">{isEn ? "Polling & Alert Thresholds" : "轮询与阈值提醒"}</div>
+          <div className="num-grid">
+            <label>
+              <span>{isEn ? "Poll (min)" : "刷新 (分)"}</span>
+              <input
+                type="number"
+                min={1}
+                max={60}
+                value={cfg.pollMinutes}
+                onChange={(e) => setCfg({ ...cfg, pollMinutes: Number(e.target.value) || 3 })}
+              />
+            </label>
+            <label>
+              <span>{isEn ? "Warn Used %" : "预警已用 %"}</span>
+              <input
+                type="number"
+                min={5}
+                max={99}
+                value={cfg.warnPercent}
+                onChange={(e) => setCfg({ ...cfg, warnPercent: Number(e.target.value) || 80 })}
+              />
+            </label>
+            <label>
+              <span>{isEn ? "Crit Used %" : "临界已用 %"}</span>
+              <input
+                type="number"
+                min={10}
+                max={100}
+                value={cfg.criticalPercent}
+                onChange={(e) => setCfg({ ...cfg, criticalPercent: Number(e.target.value) || 95 })}
+              />
+            </label>
+          </div>
+          <label className="hotkey-row">
+            <span>{isEn ? "Global Hotkey" : "呼出热键"}</span>
+            <input
+              value={cfg.hotkey}
+              placeholder="Alt+Q"
+              onChange={(e) => setCfg({ ...cfg, hotkey: e.target.value })}
+            />
+          </label>
+        </section>
+
+        {inactive.length > 0 && (
+          <section className="s-group">
+            <button
+              type="button"
+              className="collapse-btn"
+              onClick={() => setShowInactive(!showInactive)}
+            >
+              <span>
+                {isEn
+                  ? `Unconfigured Channels (${inactive.length})`
+                  : `当前未检出登录的渠道 (${inactive.length})`}
+              </span>
+              <span>{showInactive ? "▾" : "▸"}</span>
+            </button>
+            {showInactive && (
+              <div className="inactive-list">
+                {inactive.map((s) => (
+                  <div key={s.id} className="inactive-item">
+                    <strong>{localizeBackendText(s.name, lang)}</strong>
+                    <span>
+                      {s.status.kind === "notConfigured"
+                        ? localizeBackendText(s.status.hint, lang)
+                        : ""}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {error && <div className="q-error-box">{error}</div>}
+      </div>
+
+      <footer className="drawer-foot">
+        <button type="button" className="btn-secondary" onClick={onCancel}>
+          {isEn ? "Back" : "返回"}
+        </button>
+        <button type="button" className="btn-primary" onClick={save} disabled={saving}>
+          {saving ? (isEn ? "Saving…" : "保存中…") : (isEn ? "Save & Apply" : "保存并生效")}
+        </button>
+      </footer>
+    </div>
+  );
+}
