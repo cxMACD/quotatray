@@ -6,41 +6,61 @@
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 [![Bug Feedback](https://img.shields.io/badge/Bug%20Feedback-342175320%40qq.com-ec4899.svg)](mailto:342175320@qq.com)
 
-**Fast, compact, frosted-glass local AI quota monitor for Windows & macOS (MIT).**
-Track **20+ AI coding plans, web agents, IDEs, CLIs, and API balances** — **Antigravity**, **ChatGPT & OpenAI Dots**, **xAI Grok / Grok Bot**, **Meta Muse**, **Volcengine Ark Coding Plan (火山方舟)**, **Alibaba Bailian Token/Coding Plan (阿里云百炼)**, **Trae / Trae CN**, **Qoder / Qoder CN**, **Zhipu ZCode**, **Tencent WorkBuddy / CodeBuddy**, **Claude Code**, **OpenAI Codex**, **Cursor**, **GitHub Copilot**, **Gemini CLI**, **Zhipu GLM / MiniMax / Kimi Coding Plans**, and **DeepSeek / SiliconFlow / OpenRouter / Moonshot** — from a `388 × 540` frosted-glass tray popover and a zero-gap **Whitelist Horizontal / Vertical Desktop Dock Strip**.
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md"><strong>简体中文</strong></a> · <a href="README.ja.md"><strong>日本語</strong></a>
+</p>
 
-[简体中文](README.zh-CN.md)
+![QuotaTray v1.1 Showcase](docs/screenshot.png)
 
-![QuotaTray v0.3 Showcase](docs/screenshot.png)
+---
 
-## Why QuotaTray v0.3
+## 🌍 Overview · 项目简介 · プロジェクト概要
 
-- **True Frosted Glass & Warm Minimal Skins**: 5 instant-switch skins (`Obsidian Glass`, `Frost Glass`, `Antigravity Dark`, `Claude Light`, `Claude Dark`) + `System` auto-follow, crafted with bespoke full-color squircle brand badges and pointer-tracking 1px specular glass rims.
-- **Multi-Agent Horizontal / Vertical Dock Strip + Coding Ghost Dodge**: View up to 6 active AI quotas side-by-side (`Horizontal`) or docked along your monitor edge (`Vertical`). Hovering over the strip automatically fades it to **24% ghost opacity** so it never blocks code in your editor.
-- **1-Click `Remaining %` vs `Used %` + `中 / EN` Instant Language Switch**: Switch effortlessly between battery-style **Remaining %** and cumulative **Used %**, and toggle **`简体中文` ↔ `English`** (`Auto` system-follow supported) in 0ms across the popover, dock strip, and system tray menu.
-- **Timely (`<1s` Local Sync)**: Watches local quota files (`Antigravity` dual-pool snapshot, Claude `statusLine`, Codex 64 KB log tail) via zero-handle `mtime` checks so bars update within 1 second of every turn.
-- **7×24h Rock-Solid Stability**: Per-provider 15s hard watchdogs, 25s idle socket eviction across Windows sleep/wake, HTTP `429 Retry-After` exponential backoff, Stale-While-Revalidate local cache, self-healing WebView windows, and **0% CPU** when hidden to tray.
+### 🇺🇸 English
+**QuotaTray** is a fast, compact (`~5 MB`), frosted-glass local AI quota & Coding Plan monitor for **Windows & macOS** (MIT licensed, Tauri 2 + Rust). It tracks **20+ AI coding assistants, web agents, Coding Plans, and API balances** — including **Antigravity**, **ChatGPT & OpenAI Dots**, **xAI Grok / Grok Bot**, **Meta Muse**, **Claude Code**, **OpenAI Codex**, **Cursor**, **GitHub Copilot**, **Gemini CLI**, **Trae**, **Qoder**, **WorkBuddy**, **ZCode**, **Volcengine Ark**, **Alibaba Bailian**, **Zhipu GLM**, **MiniMax**, and **Kimi Code** — from a `388 × 540` frosted-glass tray popover (`Alt+Q`) and a zero-gap **Whitelist Horizontal / Vertical Desktop Dock Strip**.
+- **100% Local & Read-Only**: Zero cloud servers, zero telemetry, Windows DPAPI hardware/OS-bound credential encryption, and zero-window silent browser session syncing.
 
-## Supported Providers (16+ Channels)
+### 🇨🇳 简体中文 ([阅读完整中文文档 →](README.zh-CN.md))
+**QuotaTray** 是一款**及时 · 小巧（`~5 MB`）· 丝滑 · 久跑不死**的 Windows & macOS 真透明毛玻璃本地 AI 额度监控器（MIT 开源，Tauri 2 + Rust 构建）。通过 `388 × 540` 毛玻璃托盘悬浮面板（`Alt+Q`）与**白名单自选横竖双形态桌面胶囊标签栏**，一站式实时监控 **20+ 国内外 AI 编程工具、常驻智能体、Coding Plan 与 API 余额**（**Antigravity 反重力**、**ChatGPT & Dots**、**Grok / Grok Bot**、**Meta Muse**、**火山方舟 Coding Plan**、**阿里云百炼**、**Claude Code**、**Codex**、**Trae**、**Qoder**、**WorkBuddy**、**智谱 ZCode / GLM**、**MiniMax**、**Kimi Code**、**Cursor**、**Copilot** 等）。
+- **白名单纯净自选 & 零弹窗静默同步**：勾选谁才显示谁，取消勾选即 0 像素彻底移除；周期重置类显示进度条与时间刻度，积分类仅纯净显示剩余积分；支持后台无窗口直接调取现有浏览器登录凭证、Windows DPAPI 系统级加密落盘与 SHA-256 校验一键在线升级。
+
+### 🇯🇵 日本語 ([日本語の完全版ドキュメントを読む →](README.ja.md))
+**QuotaTray** は、**Windows & macOS** 向けに設計された軽量（約 `5 MB`）・高速・すりガラス調（Frosted Glass）のローカル AI クォータ＆Coding Plan モニターです（MIT ライセンス、Tauri 2 + Rust 製）。`388 × 540` のすりガラス調トレイポップオーバー（`Alt+Q`）と、余白ゼロの**ホワイトリスト式 縦横切り替えデスクトップ・ドックバー**から、**20 種類以上の AI コーディング支援ツール・常駐 Web エージェント・Coding Plan・API 残高**（**Antigravity**、**ChatGPT & OpenAI Dots**、**xAI Grok / Grok Bot**、**Meta Muse**、**Claude Code**、**OpenAI Codex**、**Cursor**、**GitHub Copilot**、**Gemini CLI**、**Trae**、**Qoder**、**WorkBuddy**、**ZCode**、**Volcengine Ark**、**Alibaba Bailian**、**GLM / MiniMax / Kimi** など）を一元監視できます。
+- **100% ローカル直結＆プライバシー重視**：外部中継サーバーなし・テレメトリゼロ。選択したアプリのみを表示するホワイトリスト方式、周期リセット型（進捗バー）とクレジット型（残ポイント数値のみ）の明確な分離、既存ブラウザのログインセッションからのバックグラウンド無窓同期、Windows DPAPI 暗号化保管に対応しています。
+
+---
+
+## ✨ Key Highlights (v1.1.0)
+
+- **Pure Whitelist Mode (`+ Apps`) & Zero-Gap Dock Strip**: Defaults cleanly to `Antigravity` only — zero unsolicited local gateway ports or empty cards. Check the exact apps you use in **`+ Apps`**, and only those appear in the panel & desktop dock bar; unchecking removes them with **0px empty space**.
+- **Zero-Window Silent Browser Session Sync**: Automatically reads your existing logged-in browser credentials in the background (`--headless=new` + read-only shadow snapshot) for **ChatGPT & Dots**, **Grok / Grok Bot**, **Meta Muse**, and **Volcengine Ark Coding Plan** without popping up new browser windows.
+- **Cycle-Reset Progress Bars vs. Pure Remaining Credits**: Only time-resetting quotas (`5h`, `24h`, `weekly`, `monthly`) render percentage bars, Pace Ticks, and reset countdowns; **Credits / Points platforms** (`Qoder`, `Trae`, `WorkBuddy`, `OpenRouter`, prepaid packs) cleanly show **remaining points/balance only** (e.g. `1610 pts`, `$37.50`).
+- **Smart Multi-Pool Priority & Anti-Spam Alerts**: When an independent sub-pool in Antigravity (e.g. `Claude & GPT`) reaches 0%, the desktop dock bar automatically tracks your remaining usable pool (`Gemini`) instead of sticking at `0%`; persisted `alerts-state.json` guarantees at most **1 alert per reset cycle**.
+- **5 Crafted Frosted-Glass & Minimal Skins + Instant Trilingual Docs**: `Obsidian Glass`, `Frost Glass`, `Antigravity Dark`, `Claude Light`, `Claude Dark` + Coding Ghost Dodge (`24%` hover opacity).
+
+## Supported Providers (20+ Channels)
 
 | Category | Provider | Extraction Mechanism |
 |---|---|---|
-| **AI IDEs** | **Antigravity (2.0 / IDE / CLI)** | Zero-latency (`<1ms`) local snapshot reader for `Gemini` & `Claude & GPT` 5h/weekly pools + token/USD cycle breakdown |
-| | **Trae / Trae CN / SOLO** | Auto-reads local entitlement state; supports `Cloud-IDE-JWT` for live Pro Fast Requests & Extra Packs |
-| | **Qoder / Qoder CN** | Auto-detects login state; supports PAT / Session Token for live `Big Model Credits` |
-| | **Zhipu ZCode** | Auto-reads `~/.zcode/v2` Coding Plan cache & credentials (`bigmodel.cn` / `z.ai`) |
-| | **WorkBuddy / CodeBuddy** | Auto-detects `~/.workbuddy-ai/workbuddy.db` & `~/.codebuddy`; supports Bearer Token for monthly Credits |
-| | **Cursor** | Auto-reads local plaintext JWT or pasted Session Token → `GetCurrentPeriodUsage` & `usage-summary` |
-| | **GitHub Copilot** | Local Copilot plugin login or `gh auth token` → monthly Premium Interactions / Chat / Completions |
-| **Coding CLIs** | **Claude Code** | Zero-API `statusLine` telemetry pipe, OAuth `/api/oauth/usage`, plus **automatic upstream routing** via `ANTHROPIC_BASE_URL` |
-| | **OpenAI Codex** | ChatGPT OAuth (with `refresh_token` renewal), $O(1)$ 64 KB log tail scan, plus `config.toml` gateway routing |
+| **AI IDEs** | **Antigravity (2.0 / IDE / CLI)** | `<1ms` local dual-pool (`Gemini` & `Claude & GPT`) 5h/weekly reader + smart usable-pool dock priority |
+| | **Trae / Trae CN / SOLO** | Local entitlement detection + `Cloud-IDE-JWT` for remaining Fast Requests / Credits |
+| | **Qoder / Qoder CN** | Local status reader + PAT / Session Token for remaining `Big Model Credits` |
+| | **Zhipu ZCode** | Reads `~/.zcode/v2` Coding Plan cache & credentials (`bigmodel.cn` / `z.ai`) |
+| | **WorkBuddy / CodeBuddy** | Reads `~/.workbuddy-ai` & `~/.codebuddy` state + Bearer Token remaining Credits |
+| | **Cursor** | Local session / token → `GetCurrentPeriodUsage` & `usage-summary` |
+| | **GitHub Copilot** | Local Copilot token or `gh auth token` → monthly Premium Interactions |
+| **Web & Always-On Agents** | **ChatGPT & OpenAI Dots** | Zero-window silent browser session sync (`/backend-api/wham/usage`) + local Codex shared pool |
+| | **xAI Grok / Grok Bot** | Zero-window silent browser session sync (`/rest/rate-limits` & weekly shared pool) |
+| | **Meta Muse (`muse.ai`)** | Silent browser session sync for weekly refreshing token pool (`100M` / `500M` / `3B`) & bonus credits |
+| **Coding CLIs** | **Claude Code** | Zero-API `statusLine` pipe, OAuth `/api/oauth/usage`, plus automatic `ANTHROPIC_BASE_URL` upstream routing |
+| | **OpenAI Codex** | ChatGPT OAuth (`refresh_token` renewal), $O(1)$ 64 KB session tail reader & `config.toml` routing |
 | | **Gemini CLI** | `~/.gemini/oauth_creds.json` → Code Assist `retrieveUserQuota` |
-| **Coding Plans** | **Zhipu GLM (`bigmodel.cn` / `z.ai`)** | `/api/monitor/usage/quota/limit` → 5h & weekly token windows + MCP tool quota |
-| | **MiniMax (`minimaxi.com` / `minimax.io`)** | `/v1/api/openplatform/coding_plan/remains` → 5h & weekly prompt windows |
+| **Coding Plans** | **Volcengine Ark (火山方舟 Coding Plan)** | Zero-window silent console sync (5h / weekly / monthly) **or** pure-Rust `HMAC-SHA256` signed `ListSeatInfoUsages` OpenAPI (`AK:SK`) |
+| | **Alibaba Bailian (阿里云百炼 Token/Coding Plan)** | Console subscription sync **or** official `bl usage coding-plan --output json` CLI |
+| | **Zhipu GLM (`bigmodel.cn` / `z.ai`)** | `/api/monitor/usage/quota/limit` → 5h & weekly token windows + MCP monthly quota |
+| | **MiniMax (`minimaxi.com` / `minimax.io`)** | `/v1/api/openplatform/coding_plan/remains` → 5h & weekly windows |
 | | **Kimi Code** | `~/.kimi/credentials/kimi-code.json` or token → `api.kimi.com/coding/v1/usages` |
-| **Gateways & Balances** | **cc-switch & Local Gateways** | Read-only discovery of `~/.cc-switch/cc-switch.db` upstreams + live latency/model health for `FreeLLMAPI` / `magpie` |
-| | **New-API / One-API Relays** | `/v1/dashboard/billing/subscription` & `/usage` |
-| | **DeepSeek / SiliconFlow / OpenRouter / Moonshot** | Official real-time balance APIs |
+| **API Balances** | **New-API / DeepSeek / SiliconFlow / OpenRouter / Moonshot** | Official real-time remaining balance endpoints + triple-deduplicated `cc-switch` discovery |
 
 ## Installation
 
@@ -54,13 +74,13 @@ Download the latest release from [**GitHub Releases**](../../releases/latest):
 | `QuotaTray_1.1.0_aarch64.dmg` | macOS Apple Silicon (M1–M4) | macOS Menu Bar & Dock Strip installer |
 | `QuotaTray_1.1.0_x64.dmg` | macOS Intel (`x86_64`) | macOS Intel Menu Bar installer |
 
-> Windows 10/11 includes the WebView2 runtime out of the box. Press **`Alt+Q`** anytime to summon or hide the frosted-glass quota popover.
+> Press **`Alt+Q`** anytime to summon or hide the frosted-glass quota popover.
 
 ## Dual-Mode CLI & Desktop
 
 ```powershell
 quotatray                 # Launch frosted-glass tray monitor & desktop dock strip
-quotatray status          # Full live quota table in terminal
+quotatray status          # Full live quota table in terminal (with silent browser sync)
 quotatray status --fast   # Instant (<15ms, >100x faster) zero-network local + hot-cache readout
 quotatray status --json   # Emit structured JSON for scripts / status bars
 ```
@@ -68,15 +88,15 @@ quotatray status --json   # Emit structured JSON for scripts / status bars
 ## Privacy & Clean-Room MIT Architecture
 
 - **100% Local**: No QuotaTray cloud server, zero telemetry, zero chat-history indexing.
-- **Strictly Read-Only**: External IDE/CLI databases (`cc-switch.db`, `workbuddy.db`, `state.vscdb`, `storage.json`) are opened read-only with a 150ms busy timeout and closed immediately.
-- **OS-Bound Credential Encryption**: User-entered API keys and IDE tokens are automatically encrypted on disk via **Windows DPAPI (`CryptProtectData`)** (and `0600` owner-only permissions on macOS/Unix).
-- **Verified In-App Updates**: 1-click GitHub Releases updater verifies downloaded installers against `SHA256SUMS.txt` (FIPS 180-4 SHA-256) before launching.
-- **Automatic Secret Redaction**: Any error message or log output automatically scrubs tokens (`sk-*`, JWTs, `Bearer` headers, URL/JSON secrets).
+- **Strictly Read-Only**: External IDE/CLI databases and browser sessions are read without mutating or locking user files.
+- **OS-Bound Credential Encryption**: User-entered API keys and tokens are encrypted on disk via **Windows DPAPI (`CryptProtectData`)** (`0600` on macOS/Unix).
+- **SHA-256 Verified In-App Updates**: 1-click GitHub Releases updater verifies installers against `SHA256SUMS.txt` (FIPS 180-4 SHA-256) prior to execution.
+- **Automatic Secret Redaction**: All error strings and CLI outputs scrub `sk-*`, JWTs, `Bearer` headers, and URL/JSON secrets.
 
-## Bug Reports & Contact
+## Bug Reports & Contact · 问题反馈 · バグ報告・お問い合わせ
 
-Found a bug, quota parsing discrepancy, or want a new AI platform supported?
-- **Email Feedback**: [**342175320@qq.com**](mailto:342175320@qq.com)
+Found a bug, quota parsing discrepancy, or want a new AI platform supported? / 遇到任何 Bug 或适配建议？ / バグ報告や新プラットフォーム対応のご要望はこちら：
+- **Email**: [**342175320@qq.com**](mailto:342175320@qq.com)
 - **GitHub Issues**: [Open an Issue](../../issues/new/choose)
 
 ## License

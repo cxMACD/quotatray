@@ -6,39 +6,35 @@
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 [![Bug 反馈邮箱](https://img.shields.io/badge/Bug%20%E5%8F%8D%E9%A6%88-342175320%40qq.com-ec4899.svg)](mailto:342175320@qq.com)
 
+<p align="center">
+  <a href="README.md"><strong>English</strong></a> · <strong>简体中文</strong> · <a href="README.ja.md"><strong>日本語</strong></a>
+</p>
+
 **及时 · 小巧 · 丝滑 · 久跑不死的 Windows & macOS 毛玻璃本地 AI 额度监控器（MIT 开源）。**
 一个 `388 × 540` 真透明毛玻璃托盘悬浮窗 + **白名单自选横竖双形态桌面胶囊标签栏**（`Alt+Q`），一站式监控 **20+ 国内外 AI 编程工具、网页常驻智能体、Coding Plan 与 API 余额**：**Antigravity（反重力）**、**ChatGPT & OpenAI Dots**、**xAI Grok / Grok Bot**、**Meta Muse**、**火山方舟 Coding Plan**、**阿里云百炼 Token/Coding Plan**、**Trae / Trae CN**、**Qoder / Qoder CN**、**智谱 ZCode**、**腾讯 WorkBuddy / CodeBuddy**、**Claude Code**、**OpenAI Codex**、**Cursor**、**GitHub Copilot**、**Gemini CLI**、**智谱 GLM / MiniMax / Kimi 编程套餐** 及 **DeepSeek / 硅基流动 / OpenRouter / Moonshot**。
 
-[English](README.md)
+![QuotaTray v1.1 截图](docs/screenshot.png)
 
-![QuotaTray v0.3 截图](docs/screenshot.png)
+## v1.1 核心亮点
 
-## v0.3 核心亮点
+- **1. 纯净白名单自选模式（`+ 应用`）与零留空标签栏**：默认仅显示 **Antigravity**，告别未配置的本地端口与无效卡片刷屏；在 **`+ 应用`** 中勾选哪几个平台，主面板与桌面标签栏就 1:1 显示哪几个，取消勾选即彻底移除、**0 像素留空**。
+- **2. 后台无窗口静默调取浏览器现有登录态**：无需重复打开空白新网页重登，自动在后台只读调取本机浏览器（如 Turbo 浏览器）已登录的 **火山方舟 Coding Plan**、**ChatGPT & Dots**、**Grok / Grok Bot**、**Meta Muse** 现有凭证完成无感同步。
+- **3. 周期重置进度条 vs 积分类纯余量严格分离**：仅对 `5h` / `周` / `月` 等时间重置型额度绘制百分比进度条与 Pace Tick 时间刻度；**积分类与余额类平台**（Qoder、Trae、WorkBuddy、积分包、API 余额）**不显示百分比条，仅清晰显示剩余多少积分或余额**（如 `1610 积分`）。
+- **4. 多池智能切换 & 持久化单次提醒**：当 Antigravity 中某一独立子池（如 `Claude & GPT`）耗尽而另一池（如 `Gemini`）仍有余量时，桌面标签栏自动切换展示可用池剩余额度；告警状态落盘持久化（`alerts-state.json`），同一重置周期最多提醒 1 次，绝不每 5 分钟重复弹窗。
+- **5. 真透明毛玻璃五套皮肤 + 横竖双形态编码幽灵避让**：内置暗晶毛玻璃、白霜毛玻璃、反重力深色、Claude 暖白、Claude 暖黑五套皮肤，支持中英界面 0ms 瞬切、横竖一键翻转及鼠标移入 `24%` 半透明避让代码。
 
-- **1. 真透明毛玻璃与大师级质感皮肤**：内置 **暗晶毛玻璃（Obsidian Glass）**、**白霜毛玻璃（Frost Glass）**、**反重力深色（Antigravity Dark）**、**Claude 暖白（Claude Light）**、**Claude 暖黑（Claude Dark）** 五套皮肤及跟随系统模式；全套 16+ 专属圆角全彩品牌矢量徽章 + 鼠标跟随 1px 玻璃边缘微光。
-- **2. 横竖双形态多图标胶囊条 + 编码幽灵避让**：桌面常驻胶囊条最多同屏并排展示 **6 个活跃 AI 剩余电量图标**，支持一键 **横向胶囊条 ↔ 纵向侧边条** 翻转；开启**编码防挡幽灵避让**后，鼠标移入自动降至 `24%` 半透明，看清每一行底层代码。
-- **3. 中/英双语一键瞬切 + 电量剩余 % / 累计已用 % 切换 + Pace Tick 时间刻度**：标题栏自带 **`EN / 中`** 与 **`剩余 % / 已用 %`** 快捷胶囊按钮，0ms 同步切换主面板、桌面胶囊条与系统托盘右键菜单语言（同时支持设置内选择`跟随系统`）；每条进度槽自带 **Pace Tick 时间基准竖线**。
-- **4. 毫秒级及时响应**：零句柄 `mtime` 监听本地快照（反重力双池快照、Claude `statusLine`、Codex 64KB 会话尾字节），每轮对话结束 **1 秒内**托盘圆环、桌面胶囊条与面板同步跳动。
-- **5. 7×24h 久跑不死**：单渠道 15 秒硬看门狗熔断、25 秒空闲连接淘汰（睡眠唤醒/切网不假死）、HTTP `429 Retry-After` 指数退避、断网 `Stale Cache` 缓存托底、WebView 崩溃自愈重建、隐藏至托盘 **0% CPU**。
+## 支持的 20+ 类额度与余额渠道
 
-## 支持的 16+ 类额度与余额渠道
-
-1. **Antigravity（反重力 2.0 / IDE / CLI）**：零配置 `<1ms` 秒读本地 `Gemini` 与 `Claude & GPT` 双池 5h / 周限额度、Token 消耗量与折算美元明细。
-2. **Trae / Trae CN / TRAE SOLO**：零配置识别本地套餐状态；支持填入 `Cloud-IDE-JWT` 实时监控 Pro 月度 Fast 请求与加油包余量。
-3. **Qoder / Qoder CN**：自动感知本地登录态；支持填入 Qoder PAT 实时监控 `Big Model Credits` 余量。
-4. **智谱 ZCode**：自动读取 `~/.zcode/v2` 套餐缓存与本地登录凭据，实时同步智谱 Coding Plan 周期余量。
-5. **腾讯 WorkBuddy / CodeBuddy**：自动感知 `~/.workbuddy-ai/workbuddy.db` 与 `~/.codebuddy` 本地状态；支持填入 Bearer Token 监控月度 Credits。
-6. **Claude Code**：支持官方 `statusLine` 零网络实时推送、OAuth 订阅接口，以及 **`ANTHROPIC_BASE_URL` 自动上游穿透**（自动查背后接入的 GLM / MiniMax / Kimi / 中转站或本地网关）。
-7. **OpenAI Codex**：支持官方 OAuth（含 `refresh_token` 自动续期）、$O(1)$ 64KB 会话日志尾字节秒读及 `config.toml` 网关探测。
-8. **Cursor**：自动读明文会话，或粘贴一次浏览器 Session Token 直调 `GetCurrentPeriodUsage` 月度额度。
-9. **GitHub Copilot**：复用本地插件凭据或 `gh auth token` 查询月度 Premium 请求配额。
-10. **Gemini CLI**：复用 `~/.gemini/oauth_creds.json` 查询各模型每日配额。
-11. **智谱 GLM Coding Plan**（`bigmodel.cn` / `z.ai`）：5 小时与周 Token 限额 + MCP 月度工具额度。
-12. **MiniMax Coding Plan**（`minimaxi.com` / `minimax.io`）：5 小时与周窗口剩余次数及重置倒计时。
-13. **Kimi Code 编程套餐**：自动读取 `~/.kimi/credentials/kimi-code.json` 或配置 Key 查询周期限额。
-14. **`cc-switch` 自动只读发现 & 本地网关监控**：只读识别 `~/.cc-switch/cc-switch.db` 中开放了额度接口的上游渠道，并实时检测本地 `FreeLLMAPI` / `magpie` 响应延迟与挂载模型数。
-15. **New-API / One-API 中转站**：自动查询令牌总额度、已用与剩余美元额度。
-16. **DeepSeek / 硅基流动 / OpenRouter / Moonshot**：官方实时可用余额。
+1. **Antigravity（反重力 2.0 / IDE / CLI）**：`<1ms` 秒读本地 `Gemini` 与 `Claude & GPT` 双池 5h / 周限额度、Token 与美元明细，支持可用池智能优先展示。
+2. **火山方舟 Coding Plan**：支持后台无窗口静默读取已登录浏览器订阅页（近 5h / 近一周 / 近一月百分比与重置倒计时），也支持填入只读 `AK:SK` 通过纯 Rust `HMAC-SHA256` 签名直连火山官方 `ListSeatInfos` / `ListSeatInfoUsages` OpenAPI。
+3. **阿里云百炼 Token / Coding Plan**：支持订阅页同步及官方 `bl usage coding-plan --output json` CLI 自动调用。
+4. **ChatGPT & OpenAI Dots**：后台静默调取 `chatgpt.com` 现有会话同步 5h 窗口与每周共享池（与 `dots` 后台常驻任务共用周池）。
+5. **xAI Grok / Grok Bot**：后台静默调取 `grok.com` 现有会话同步每周共享池、对话与推理滚动窗口及预付积分。
+6. **Meta Muse (`muse.ai`)**：同步每周自动刷新的 Token 配额（`100M` / `500M` / `3B`）与额外积分包。
+7. **Trae / Trae CN**、**Qoder / Qoder CN**、**腾讯 WorkBuddy / CodeBuddy**：纯积分余量展示（无冗余百分比条），并自动提取本机已安装高清原生应用图标。
+8. **智谱 ZCode**、**Claude Code**、**OpenAI Codex**、**Cursor**、**GitHub Copilot**、**Gemini CLI**。
+9. **智谱 GLM Coding Plan**、**MiniMax Coding Plan**、**Kimi Code 编程套餐**。
+10. **New-API / One-API 中转站**、**`cc-switch` 同地址/同 Key/同名三重去重发现** 及 **DeepSeek / 硅基流动 / OpenRouter / Moonshot** 实时余额。
 
 ## 安装与下载
 
@@ -52,13 +48,11 @@
 | `QuotaTray_1.1.0_aarch64.dmg` | macOS Apple Silicon (M1~M4) | macOS 顶部菜单栏毛玻璃版（Apple 芯片） |
 | `QuotaTray_1.1.0_x64.dmg` | macOS Intel (`x86_64`) | macOS 顶部菜单栏毛玻璃版（Intel 芯片） |
 
-> 启动后自动常驻系统托盘与桌面多图标防挡胶囊条，随时按 **`Alt+Q`** 一键呼出/收起额度面板。
-
 ## 桌面 + 命令行双模
 
 ```powershell
 quotatray                 # 启动毛玻璃托盘监控与多图标桌面胶囊条
-quotatray status          # 在终端打印当前所有渠道实时额度表
+quotatray status          # 在终端打印当前已选渠道实时额度表（含浏览器后台静默同步）
 quotatray status --fast   # 零网络毫秒级 (<15ms, 提速 100x+) 直出本地快照与热缓存
 quotatray status --json   # 输出 JSON 供脚本或状态栏调用
 ```
@@ -66,10 +60,9 @@ quotatray status --json   # 输出 JSON 供脚本或状态栏调用
 ## 隐私与 MIT 纯净架构
 
 - **100% 本地直连**：无任何第三方中转服务器、无遥测上报、不扫描任何聊天对话正文。
-- **严格只读零侵入**：外部数据库（`cc-switch.db`、`workbuddy.db`、`state.vscdb`）全部以只读模式打开并在 150ms 内立即释放句柄，绝不锁库或篡改用户配置。
-- **Windows DPAPI 系统级凭据加密落盘**：用户在设置中填入的 API Key 与 IDE Session Token 自动通过 **Windows 原生 DPAPI (`CryptProtectData`)** 绑定当前登录账户加密存储（磁盘零明文，旧版明文配置首次启动自动升级加密；macOS/Unix 强制 `0600` 权限隔离）。
-- **GitHub Releases 一键校验在线更新**：内置在线更新器支持在设置面板一键检查新版本，自动下载并校验 `SHA256SUMS.txt` 完整性哈希后拉起升级。
-- **敏感凭据全场景脱敏**：所有报错提示与终端输出自动擦除 JSON、URL 参数与请求头中的 `sk-*`、JWT、PAT 与 Cookie。
+- **严格只读零侵入**：外部数据库与浏览器快照均以只读方式读取，绝不篡改用户原配置。
+- **Windows DPAPI 系统级凭据加密落盘**：API Key 与 Token 自动通过 **Windows 原生 DPAPI (`CryptProtectData`)** 绑定当前系统账户加密落盘（macOS/Unix 强制 `0600` 权限）。
+- **GitHub Releases 一键校验在线更新**：自动下载并校验 `SHA256SUMS.txt` 哈希后拉起升级。
 
 ## 问题与 Bug 反馈联系
 
