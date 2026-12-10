@@ -232,6 +232,7 @@ pub async fn fetch_local_fast(
     ctx: &Ctx,
     cfg: &Config,
     cache: &mut StabilityCache,
+    prev_snaps: &[ProviderSnapshot],
 ) -> Vec<ProviderSnapshot> {
     use std::collections::{HashMap, HashSet};
     let enabled_set: HashSet<&str> = cfg.enabled_apps.iter().map(String::as_str).collect();
@@ -247,6 +248,15 @@ pub async fn fetch_local_fast(
         .filter(|s| enabled(&s.id))
         .map(|s| (s.id.clone(), s))
         .collect();
+
+    // Preserve all currently-active in-memory snapshots (including `NotConfigured` / `Error` cards
+    // that `StabilityCache::healthy` intentionally omits) so 1.5s local file ticks NEVER wipe out
+    // newly checked apps like `volcengine-coding` or `aliyun-coding`!
+    for prev in prev_snaps {
+        if enabled(&prev.id) {
+            map.insert(prev.id.clone(), prev.clone());
+        }
+    }
 
     let mut apply_local = |id: &str, name: &str, cat: &str, res: Result<Fetched, FetchError>| {
         if !enabled(id) {
@@ -273,15 +283,22 @@ pub async fn fetch_local_fast(
     if enabled("muse-web") {
         apply_local("muse-web", "Meta Muse", "web", web_agents::fetch_muse_web().await);
     }
-    if enabled("aliyun-coding")
-        && let Some(f) = web_agents::read_cached_web_provider("aliyun-coding", now_ms())
-    {
-        apply_local("aliyun-coding", "阿里云 Coding Plan", "codingPlan", Ok(f));
+    if enabled("aliyun-coding") {
+        let res = web_agents::read_cached_web_provider("aliyun-coding", now_ms()).ok_or_else(|| {
+            FetchError::NotConfigured(
+                "点击「用 Turbo 浏览器同步」打开百炼 Coding Plan 控制台自动同步额度".into(),
+            )
+        });
+        apply_local("aliyun-coding", "阿里云 Coding Plan", "codingPlan", res);
     }
-    if enabled("volcengine-coding")
-        && let Some(f) = web_agents::read_cached_web_provider("volcengine-coding", now_ms())
-    {
-        apply_local("volcengine-coding", "火山方舟 Coding Plan", "codingPlan", Ok(f));
+    if enabled("volcengine-coding") {
+        let res =
+            web_agents::read_cached_web_provider("volcengine-coding", now_ms()).ok_or_else(|| {
+                FetchError::NotConfigured(
+                    "点击「用 Turbo 浏览器同步」打开火山方舟订阅页自动同步，或在设置中填 AK:SK".into(),
+                )
+            });
+        apply_local("volcengine-coding", "火山方舟 Coding Plan", "codingPlan", res);
     }
     if enabled("claude")
         && let Some(f) = claude::fetch_local_only()

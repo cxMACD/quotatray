@@ -1,8 +1,11 @@
-//! Turbo Browser launcher, Manifest V3 companion sync extension generator, and
-//! loopback quota bridge (`http://127.0.0.1:19321/api/web-quota`).
+//! Turbo Browser launcher, Manifest V3 dual-world (`MAIN` XHR/Fetch hook + `ISOLATED` DOM scanner)
+//! companion sync extension, and full-frame HTTP loopback quota bridge (`127.0.0.1:19321`).
 //!
-//! Replaces Tauri's embedded `WebviewWindowBuilder::External` completely so QuotaTray NEVER spawns
-//! an embedded WebView2 automated browser and NEVER blocks or deadlocks the Win32 UI thread.
+//! Guarantees:
+//! - Never spawns Tauri's embedded `WebviewWindow` automated browser (zero UI-thread deadlock).
+//! - Automatically loads `QuotaTray Turbo Sync` into `turbo.exe` via persistent `--user-data-dir` +
+//!   `--load-extension` whenever the user's default Turbo profile does not already have the extension,
+//!   so clicking "Sync via Turbo" works on the VERY FIRST CLICK without manual extension installation!
 
 use crate::config::{app_home_dir, atomic_write};
 use crate::model::now_ms;
@@ -13,13 +16,17 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
 pub const BRIDGE_PORT: u16 = 19321;
 
 pub fn extension_dir() -> PathBuf {
     app_home_dir().join("turbo-extension")
+}
+
+pub fn turbo_sync_profile_dir() -> PathBuf {
+    app_home_dir().join("turbo-sync-profile")
 }
 
 /// Locates the user's installed Turbo Browser (`turbo.exe`) on Windows without spawning child processes.
@@ -33,7 +40,6 @@ pub fn find_turbo_executable() -> Option<PathBuf> {
 
     #[cfg(windows)]
     {
-        // 1. Scan Start Menu `Turbo.lnk` binary shortcut for embedded `...\turbo.exe` target path (<0.3ms)
         let mut lnk_candidates = Vec::new();
         if let Some(roaming) = dirs::config_dir() {
             lnk_candidates.push(
@@ -63,7 +69,6 @@ pub fn find_turbo_executable() -> Option<PathBuf> {
             }
         }
 
-        // 2. Direct common installation paths across drives
         let mut candidates = vec![
             PathBuf::from(r"F:\程序\turbo\turbo.exe"),
             PathBuf::from(r"D:\程序\turbo\turbo.exe"),
@@ -85,13 +90,27 @@ pub fn find_turbo_executable() -> Option<PathBuf> {
     None
 }
 
-/// Pure-Rust UTF-16LE / ASCII scanner that extracts `<Drive>:\...turbo.exe` from a Windows `.lnk` file.
+/// Checks whether the user has manually loaded `QuotaTray Turbo Sync` into their default Turbo Browser profile.
+#[cfg(windows)]
+fn is_extension_in_default_turbo_profile() -> bool {
+    let Some(local) = dirs::data_local_dir() else {
+        return false;
+    };
+    let pref = local
+        .join("Turbo")
+        .join("User Data")
+        .join("Default")
+        .join("Preferences");
+    std::fs::read_to_string(pref)
+        .map(|s| s.contains("QuotaTray Turbo Sync") || s.contains("turbo-extension"))
+        .unwrap_or(false)
+}
+
 #[cfg(any(windows, test))]
 pub fn extract_exe_from_lnk(lnk_path: &Path, exe_suffix: &str) -> Option<PathBuf> {
     let bytes = std::fs::read(lnk_path).ok()?;
     let suffix_lower = exe_suffix.to_ascii_lowercase();
 
-    // 1. Scan UTF-16LE strings inside ShellLink binary structure
     for offset in [0usize, 1usize] {
         if bytes.len() < offset + 8 {
             continue;
@@ -118,7 +137,6 @@ pub fn extract_exe_from_lnk(lnk_path: &Path, exe_suffix: &str) -> Option<PathBuf
         }
     }
 
-    // 2. Fallback ASCII scan
     let ascii: String = bytes
         .iter()
         .map(|&b| if (0x20..0x7f).contains(&b) { b as char } else { '\0' })
@@ -136,7 +154,6 @@ fn find_drive_exe_substring(s: &str, suffix_lower: &str) -> Option<String> {
     let lower = s.to_lowercase();
     let end_idx = lower.find(suffix_lower)? + suffix_lower.len();
     let prefix = &s[..end_idx];
-    // Find `<Letter>:\` start
     for (byte_idx, _) in prefix.char_indices() {
         let rest = &prefix[byte_idx..];
         let mut chars = rest.chars();
@@ -149,14 +166,29 @@ fn find_drive_exe_substring(s: &str, suffix_lower: &str) -> Option<String> {
     None
 }
 
-/// Launches `url` directly in the user's installed Turbo Browser (`turbo.exe`), falling back to the
-/// OS default browser if Turbo Browser is not installed. Never blocks and never uses WebView2.
+/// Launches `url` in the user's installed Turbo Browser (`turbo.exe`) with the sync extension
+/// guaranteed active! If the user already installed `QuotaTray Turbo Sync` into their default Turbo
+/// profile, opens directly in their main window; otherwise launches `turbo.exe` with QuotaTray's
+/// persistent `turbo-sync-profile` + `--load-extension` so syncing works immediately with zero setup!
 pub fn open_url_in_turbo(url: &str) -> Result<String, String> {
-    let _ = ensure_turbo_extension();
+    let ext_dir = ensure_turbo_extension()?;
 
     if let Some(turbo_exe) = find_turbo_executable() {
-        Command::new(&turbo_exe)
-            .arg(url)
+        let mut cmd = Command::new(&turbo_exe);
+        #[cfg(windows)]
+        let use_main = is_extension_in_default_turbo_profile();
+        #[cfg(not(windows))]
+        let use_main = false;
+
+        if !use_main {
+            let profile_dir = turbo_sync_profile_dir();
+            let _ = std::fs::create_dir_all(&profile_dir);
+            cmd.arg(format!("--user-data-dir={}", profile_dir.display()))
+                .arg(format!("--load-extension={}", ext_dir.display()))
+                .arg("--no-first-run")
+                .arg("--no-default-browser-check");
+        }
+        cmd.arg(url)
             .spawn()
             .map_err(|e| format!("拉起 Turbo 浏览器 ({}) 失败: {e}", turbo_exe.display()))?;
         return Ok(turbo_exe.display().to_string());
@@ -190,8 +222,8 @@ pub fn open_url_in_turbo(url: &str) -> Result<String, String> {
     }
 }
 
-/// Opens `~/.quotatray/turbo-extension` in File Explorer so the user can drop it onto `chrome://extensions`
-/// inside Turbo Browser once for automatic zero-click quota syncing.
+/// Optional helper: opens `~/.quotatray/turbo-extension` & `chrome://extensions` in the user's main
+/// Turbo Browser if they also want their main daily Turbo window to sync in the background.
 pub fn open_turbo_extension_setup() -> Result<String, String> {
     let dir = ensure_turbo_extension()?;
     #[cfg(windows)]
@@ -216,7 +248,7 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
     let manifest = r#"{
   "manifest_version": 3,
   "name": "QuotaTray Turbo Sync",
-  "version": "1.1.0",
+  "version": "1.1.2",
   "description": "将 Turbo 浏览器中已登录的 ChatGPT / Grok / Meta Muse / 阿里云百炼 / 火山方舟 Coding Plan 额度实时同步至本地 QuotaTray（100% 本地回环 127.0.0.1，零外传）。",
   "host_permissions": [
     "http://127.0.0.1:19321/*",
@@ -224,8 +256,8 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
     "https://grok.com/*",
     "https://muse.ai/*",
     "https://app.muse.ai/*",
-    "https://bailian.console.aliyun.com/*",
-    "https://console.volcengine.com/*"
+    "https://*.aliyun.com/*",
+    "https://*.volcengine.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -238,10 +270,27 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
         "https://muse.ai/*",
         "https://app.muse.ai/*",
         "https://bailian.console.aliyun.com/*",
+        "https://modelstudio.console.aliyun.com/*",
+        "https://console.volcengine.com/*"
+      ],
+      "js": ["page_hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://grok.com/*",
+        "https://muse.ai/*",
+        "https://app.muse.ai/*",
+        "https://bailian.console.aliyun.com/*",
+        "https://modelstudio.console.aliyun.com/*",
         "https://console.volcengine.com/*"
       ],
       "js": ["content.js"],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ]
 }
@@ -263,38 +312,198 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
 });
 "#;
 
+    // MAIN-world read-only observer: captures authentic console XHR / fetch JSON responses as the page loads
+    let page_hook_js = r#"(() => {
+  if (window.__qt_main_hooked) return;
+  window.__qt_main_hooked = true;
+
+  function emitJson(url, data) {
+    if (!data || typeof data !== "object") return;
+    try {
+      window.postMessage({ __qt_main_json: true, url: String(url || ""), data }, "*");
+    } catch (_) {}
+  }
+
+  const origFetch = window.fetch;
+  if (typeof origFetch === "function") {
+    window.fetch = async function(...args) {
+      const resp = await origFetch.apply(this, args);
+      try {
+        const u = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
+        const ct = resp.headers && resp.headers.get && (resp.headers.get("content-type") || "");
+        if (ct.includes("json") || /usage|quota|seat|subscribe|coding|plan|limit|wham/i.test(u)) {
+          resp.clone().json().then((d) => emitJson(u, d)).catch(() => {});
+        }
+      } catch (_) {}
+      return resp;
+    };
+  }
+
+  const origOpen = XMLHttpRequest.prototype.open;
+  const origSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+    this.__qt_url = url;
+    return origOpen.call(this, method, url, ...rest);
+  };
+  XMLHttpRequest.prototype.send = function(...args) {
+    this.addEventListener("load", function() {
+      try {
+        const txt = typeof this.responseText === "string" ? this.responseText : "";
+        if (txt && (txt[0] === "{" || txt[0] === "[") && txt.length < 600000) {
+          if (/usage|quota|seat|subscribe|coding|plan|limit|afp|remain/i.test(String(this.__qt_url || "") + txt.slice(0, 4000))) {
+            emitJson(this.__qt_url, JSON.parse(txt));
+          }
+        }
+      } catch (_) {}
+    });
+    return origSend.apply(this, args);
+  };
+})();
+"#;
+
     let content_js = r#"(() => {
   if (window.__qt_turbo_active) return;
   window.__qt_turbo_active = true;
-  let toasted = false;
+  const isTop = window === window.top;
+  let syncedOnce = false;
 
-  function showToast(label) {
-    if (toasted || document.getElementById("__qt_turbo_toast")) return;
-    toasted = true;
-    const d = document.createElement("div");
-    d.id = "__qt_turbo_toast";
-    d.textContent = "✓ QuotaTray 已从 Turbo 同步 " + label + " 额度";
-    d.style.cssText = "position:fixed;bottom:16px;right:16px;z-index:2147483647;background:rgba(16,185,129,0.94);color:#fff;padding:7px 13px;border-radius:999px;font:600 12px system-ui;box-shadow:0 6px 20px rgba(0,0,0,0.25);pointer-events:none;";
-    document.body.appendChild(d);
-    setTimeout(() => d.remove(), 3600);
+  function setStatusBadge(text, ok) {
+    if (!isTop || !document.body) return;
+    let el = document.getElementById("__qt_turbo_badge");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "__qt_turbo_badge";
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.style.cssText =
+      "position:fixed;bottom:16px;right:16px;z-index:2147483647;color:#fff;padding:7px 13px;border-radius:999px;font:600 12px system-ui;box-shadow:0 6px 20px rgba(0,0,0,0.28);pointer-events:none;transition:all .25s ease;background:" +
+      (ok ? "rgba(16,185,129,0.95)" : "rgba(30,41,59,0.92);border:1px solid rgba(255,255,255,0.16)");
   }
 
   function push(providerId, label, payload) {
     chrome.runtime.sendMessage({ type: "QT_SYNC", providerId, payload }, (res) => {
-      if (res && res.ok) showToast(label);
+      if (res && res.ok) {
+        syncedOnce = true;
+        setStatusBadge("✓ QuotaTray 已同步 " + label + " 最新额度", true);
+      }
     });
   }
 
-  function scanPercentagesFromDom(defaultPlan, patterns) {
+  // Deep scan JSON objects captured from Alibaba Cloud Bailian or Volcengine Ark console XHR/fetch
+  function deepExtractCodingPlan(obj, depth = 0) {
+    if (!obj || typeof obj !== "object" || depth > 7) return null;
+    // Direct Volcengine SeatUsage shape
+    if (typeof obj.ShortTermUsage === "number" || typeof obj.WeeklyUsage === "number" || typeof obj.MonthlyUsage === "number") {
+      return { Result: { Data: [obj] } };
+    }
+    // Direct Bailian / Generic bucket shape
+    const has5h = obj.fiveHour || obj.five_hour || obj.rolling5h || obj.shortTerm || obj.short_term;
+    const hasWk = obj.weekly || obj.week || obj.weeklyUsage;
+    const hasMo = obj.monthly || obj.month || obj.monthlyUsage;
+    if (has5h || hasWk || hasMo) {
+      return obj;
+    }
+    // Array of cycle quota items (common in Bailian OneConsole & Volcengine AFP/Subscribe responses)
+    if (Array.isArray(obj)) {
+      const wins = [];
+      for (const it of obj) {
+        if (!it || typeof it !== "object") continue;
+        const tag = String(it.period || it.cycle || it.window || it.type || it.name || it.label || it.timeUnit || "").toLowerCase();
+        let slot = null;
+        if (/5h|5_hour|five|300|18000|short|session|5\s*小时/.test(tag)) slot = { id: "5h", label: "5 小时窗口", secs: 18000 };
+        else if (/week|7d|604800|周/.test(tag)) slot = { id: "weekly", label: "每周限额", secs: 604800 };
+        else if (/month|30d|2592000|月/.test(tag)) slot = { id: "monthly", label: "每月限额", secs: 2592000 };
+        if (!slot) continue;
+
+        const pct = it.usedPercent ?? it.percentage ?? it.usageRate ?? it.usedRatio ?? it.rate;
+        const used = it.used ?? it.usedCount ?? it.consumed ?? it.usage ?? it.currentValue;
+        const limit = it.limit ?? it.total ?? it.quota ?? it.max ?? it.totalCount ?? it.capacity;
+        const rem = it.remaining ?? it.remain ?? it.left ?? it.remainsCount;
+        const reset = it.resetTime ?? it.resetsAt ?? it.nextResetTime ?? it.endTime ?? it.expireTime;
+
+        if (typeof pct === "number" && Number.isFinite(pct)) {
+          const normPct = pct <= 1 && pct > 0 && (limit == null || used != null && used < limit) ? pct * 100 : pct;
+          wins.push({ id: slot.id, label: slot.label, usedPercent: normPct, windowSeconds: slot.secs, resetsAt: reset });
+        } else if (limit != null && Number(limit) > 0 && (used != null || rem != null)) {
+          const limN = Number(limit);
+          const usedN = used != null ? Number(used) : Math.max(0, limN - Number(rem));
+          wins.push({
+            id: slot.id,
+            label: slot.label,
+            usedPercent: Math.min(100, Math.max(0, (usedN / limN) * 100)),
+            windowSeconds: slot.secs,
+            resetsAt: reset,
+            detail: "已用 " + Math.round(usedN) + " / " + Math.round(limN)
+          });
+        }
+      }
+      if (wins.length > 0) return { windows: wins };
+    }
+    for (const k of Object.keys(obj)) {
+      const found = deepExtractCodingPlan(obj[k], depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  window.addEventListener("message", (ev) => {
+    const d = ev.data;
+    if (!d || !d.__qt_main_json || !d.data) return;
+    const host = location.hostname;
+    if (host.includes("chatgpt.com") && (d.data.rate_limit || d.data.credits)) {
+      push("chatgpt-web", "ChatGPT & Dots", d.data);
+    } else if (host.includes("volcengine.com")) {
+      const extracted = deepExtractCodingPlan(d.data);
+      if (extracted) push("volcengine-coding", "火山方舟 Coding Plan", extracted);
+    } else if (host.includes("aliyun.com")) {
+      const extracted = deepExtractCodingPlan(d.data);
+      if (extracted) push("aliyun-coding", "阿里云 Coding Plan", extracted);
+    }
+  });
+
+  // Multi-line & used/limit-aware DOM scanner for React / Ant Design / Arco Design console cards
+  function scanMultiLineDom(defaultPlan, specs) {
     const text = document.body ? document.body.innerText : "";
+    if (!text || text.length < 20) return null;
     const windows = [];
-    for (const pat of patterns) {
-      const m = text.match(pat.re);
-      if (m) {
-        const val = parseFloat(m[1]);
-        if (!Number.isNaN(val)) {
-          const used = pat.isRemaining ? Math.max(0, 100 - val) : Math.min(100, val);
-          windows.push({ id: pat.id, label: pat.label, usedPercent: used, windowSeconds: pat.secs });
+
+    for (const sp of specs) {
+      const mHead = sp.headRe.exec(text);
+      if (!mHead) continue;
+      const snippet = text.slice(mHead.index, mHead.index + 160);
+
+      // 1. Check `used / total` counts (e.g. "180 / 600" or "1,200 / 18,000")
+      const mFrac = snippet.match(/([\d,]+(?:\.\d+)?)\s*\/\s*([\d,]+(?:\.\d+)?)/);
+      if (mFrac) {
+        const a = parseFloat(mFrac[1].replace(/,/g, ""));
+        const b = parseFloat(mFrac[2].replace(/,/g, ""));
+        // Avoid matching dates like 2026/12
+        if (b > 0 && a <= b * 1.05 && !(a >= 2024 && a <= 2035 && b <= 12)) {
+          const isRem = /剩余|可用|remaining|left/i.test(snippet.slice(0, mFrac.index));
+          const usedN = isRem ? Math.max(0, b - a) : a;
+          windows.push({
+            id: sp.id,
+            label: sp.label,
+            usedPercent: Math.min(100, Math.max(0, (usedN / b) * 100)),
+            windowSeconds: sp.secs,
+            detail: "剩余 " + Math.max(0, Math.round(b - usedN)) + " / " + Math.round(b)
+          });
+          continue;
+        }
+      }
+
+      // 2. Check multi-line percentage (e.g. "近 5 小时\n已用 24.5%" or "82% left")
+      const mPct = snippet.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+      if (mPct) {
+        const v = parseFloat(mPct[1]);
+        if (v >= 0 && v <= 100) {
+          const ctxStr = snippet.slice(Math.max(0, mPct.index - 18), mPct.index + mPct[0].length + 18);
+          const isRem = sp.defaultRemaining
+            ? !/used|已用|已使用|消耗/i.test(ctxStr)
+            : /left|remaining|剩余|可用/i.test(ctxStr);
+          const used = isRem ? Math.max(0, 100 - v) : v;
+          windows.push({ id: sp.id, label: sp.label, usedPercent: used, windowSeconds: sp.secs });
         }
       }
     }
@@ -303,25 +512,30 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
 
   async function syncHost() {
     const host = location.hostname;
+    if (!syncedOnce && isTop) {
+      if (host.includes("aliyun.com") || host.includes("volcengine.com") || host.includes("chatgpt.com") || host.includes("grok.com") || host.includes("muse.ai")) {
+        setStatusBadge("QuotaTray 正在等待读取页面额度（登录后进入用量页自动同步）…", false);
+      }
+    }
     try {
       if (host.includes("chatgpt.com")) {
-        const sResp = await fetch("/api/auth/session", { credentials: "include" });
-        if (sResp.ok) {
-          const sess = await sResp.json();
+        const sResp = await fetch("/api/auth/session", { credentials: "include" }).catch(() => null);
+        if (sResp && sResp.ok) {
+          const sess = await sResp.json().catch(() => null);
           if (sess && sess.accessToken) {
             const uResp = await fetch("/backend-api/wham/usage", {
               credentials: "include",
               headers: { Authorization: "Bearer " + sess.accessToken }
-            });
-            if (uResp.ok) {
+            }).catch(() => null);
+            if (uResp && uResp.ok) {
               push("chatgpt-web", "ChatGPT & Dots", await uResp.json());
               return;
             }
           }
         }
-        const dom = scanPercentagesFromDom("ChatGPT", [
-          { id: "5h", label: "5 小时窗口", secs: 18000, isRemaining: true, re: /5\s*(?:hour|小时)[^\n%]{0,40}?(\d{1,3})\s*%\s*(?:left|remaining|剩余)/i },
-          { id: "weekly", label: "每周额度 (ChatGPT & Dots)", secs: 604800, isRemaining: true, re: /(?:weekly|每周|周限)[^\n%]{0,40}?(\d{1,3})\s*%\s*(?:left|remaining|剩余)/i }
+        const dom = scanMultiLineDom("ChatGPT", [
+          { id: "5h", label: "5 小时窗口", secs: 18000, defaultRemaining: true, headRe: /5[\s-]*(?:hour|小时|h\b)/i },
+          { id: "weekly", label: "每周额度 (ChatGPT & Dots)", secs: 604800, defaultRemaining: true, headRe: /weekly|每周|周限/i }
         ]);
         if (dom) push("chatgpt-web", "ChatGPT & Dots", dom);
       } else if (host.includes("grok.com")) {
@@ -338,15 +552,14 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
             if (d && typeof d.totalQueries === "number") out[k] = d;
           }
         }
-        const txt = document.body ? document.body.innerText : "";
-        const mWk = txt.match(/(?:weekly|每周)[^\n%]{0,45}?(\d{1,3}(?:\.\d+)?)\s*%/i);
-        if (mWk) {
-          const v = parseFloat(mWk[1]);
-          out.weeklyUsedPercent = /left|remaining|剩余/i.test(mWk[0]) ? Math.max(0, 100 - v) : v;
-        }
-        if (out.default || out.reasoning || out.weeklyUsedPercent != null) {
+        if (out.default || out.reasoning) {
           push("grok-web", "Grok / Grok Bot", out);
+          return;
         }
+        const dom = scanMultiLineDom("Grok", [
+          { id: "weekly", label: "每周共享池 (Grok & Bot)", secs: 604800, defaultRemaining: false, headRe: /weekly|每周|usage/i }
+        ]);
+        if (dom) push("grok-web", "Grok / Grok Bot", dom);
       } else if (host.includes("muse.ai")) {
         for (const ep of ["/api/usage", "/api/v1/billing/usage", "/api/account/quota"]) {
           const r = await fetch(ep, { credentials: "include" }).catch(() => null);
@@ -358,35 +571,94 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
             }
           }
         }
-      } else if (host.includes("bailian.console.aliyun.com")) {
-        const dom = scanPercentagesFromDom("百炼 Coding Plan", [
-          { id: "5h", label: "5 小时窗口", secs: 18000, isRemaining: false, re: /(?:5\s*小时|5h)[^\n%]{0,50}?(\d{1,3}(?:\.\d+)?)\s*%/i },
-          { id: "weekly", label: "每周限额", secs: 604800, isRemaining: false, re: /(?:每周|周额度|周限)[^\n%]{0,50}?(\d{1,3}(?:\.\d+)?)\s*%/i },
-          { id: "monthly", label: "每月限额", secs: 2592000, isRemaining: false, re: /(?:每月|月度|月限)[^\n%]{0,50}?(\d{1,3}(?:\.\d+)?)\s*%/i }
+      } else if (host.includes("aliyun.com")) {
+        const dom = scanMultiLineDom("百炼 Coding Plan", [
+          { id: "5h", label: "5 小时窗口", secs: 18000, defaultRemaining: false, headRe: /近?\s*5\s*小时|每\s*5\s*小时|5\s*h\b/i },
+          { id: "weekly", label: "每周限额", secs: 604800, defaultRemaining: false, headRe: /每周|本周|周用量|周额度|周限额/i },
+          { id: "monthly", label: "每月限额", secs: 2592000, defaultRemaining: false, headRe: /每月|本月|月用量|月额度|月限额/i }
         ]);
         if (dom) push("aliyun-coding", "阿里云 Coding Plan", dom);
-      } else if (host.includes("console.volcengine.com")) {
-        const dom = scanPercentagesFromDom("方舟 Coding Plan", [
-          { id: "5h", label: "5 小时窗口", secs: 18000, isRemaining: false, re: /(?:5\s*小时|短期|会话)[^\n%]{0,50}?(\d{1,3}(?:\.\d+)?)\s*%/i },
-          { id: "weekly", label: "每周限额", secs: 604800, isRemaining: false, re: /(?:每周|周度|周限)[^\n%]{0,50}?(\d{1,3}(?:\.\d+)?)\s*%/i },
-          { id: "monthly", label: "每月限额", secs: 2592000, isRemaining: false, re: /(?:每月|月度|月限)[^\n%]{0,50}?(\d{1,3}(?:\.\d+)?)\s*%/i }
+      } else if (host.includes("volcengine.com")) {
+        const dom = scanMultiLineDom("方舟 Coding Plan", [
+          { id: "5h", label: "5 小时窗口", secs: 18000, defaultRemaining: false, headRe: /近?\s*5\s*小时|5\s*小时|5\s*h\b|短期用量|当前会话/i },
+          { id: "weekly", label: "每周限额", secs: 604800, defaultRemaining: false, headRe: /每周|本周|周用量|周度|周额度|周限额/i },
+          { id: "monthly", label: "每月限额", secs: 2592000, defaultRemaining: false, headRe: /每月|本月|月用量|月度|月额度|月限额/i }
         ]);
         if (dom) push("volcengine-coding", "火山方舟 Coding Plan", dom);
       }
     } catch (_) {}
   }
 
-  setTimeout(syncHost, 1600);
+  for (const ms of [1200, 3200, 6500, 11000]) {
+    setTimeout(syncHost, ms);
+  }
+  let mutTimer = null;
+  if (typeof MutationObserver !== "undefined") {
+    const obs = new MutationObserver(() => {
+      if (mutTimer) return;
+      mutTimer = setTimeout(() => {
+        mutTimer = null;
+        if (!syncedOnce) syncHost();
+      }, 1500);
+    });
+    if (document.documentElement) {
+      obs.observe(document.documentElement, { childList: true, subtree: true });
+    }
+  }
   setInterval(() => {
     if (document.visibilityState === "visible") syncHost();
-  }, 45000);
+  }, 18000);
 })();
 "#;
 
     atomic_write(&dir.join("manifest.json"), manifest)?;
     atomic_write(&dir.join("background.js"), background_js)?;
+    atomic_write(&dir.join("page_hook.js"), page_hook_js)?;
     atomic_write(&dir.join("content.js"), content_js)?;
     Ok(dir)
+}
+
+/// Reads a complete HTTP/1.1 request (headers + full `Content-Length` body across fragmented TCP packets).
+pub async fn read_full_http_request(stream: &mut TcpStream) -> Option<(String, String)> {
+    let mut raw = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 8192];
+    let mut header_end: Option<usize> = None;
+    let mut expected_body_len: usize = 0;
+
+    loop {
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if raw.len() > 262_144 {
+            return None;
+        }
+        if header_end.is_none()
+            && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+        {
+            let h_end = pos + 4;
+            header_end = Some(h_end);
+            let head_str = String::from_utf8_lossy(&raw[..pos]);
+            for line in head_str.lines() {
+                let lower = line.to_ascii_lowercase();
+                if let Some(rest) = lower.strip_prefix("content-length:") {
+                    expected_body_len = rest.trim().parse::<usize>().unwrap_or(0);
+                }
+            }
+        }
+        if let Some(h_end) = header_end
+            && raw.len() >= h_end + expected_body_len
+        {
+            break;
+        }
+    }
+
+    let h_end = header_end?;
+    let head = String::from_utf8_lossy(&raw[..h_end - 4]).to_string();
+    let body_end = (h_end + expected_body_len).min(raw.len());
+    let body = String::from_utf8_lossy(&raw[h_end..body_end]).to_string();
+    Some((head, body))
 }
 
 /// Runs a lightweight async loopback HTTP receiver on `127.0.0.1:19321` to accept real-time quota
@@ -404,17 +676,13 @@ pub fn start_loopback_bridge(local_wake: Arc<Notify>) {
             };
             let wake = local_wake.clone();
             tauri::async_runtime::spawn(async move {
-                let mut buf = vec![0u8; 65_536];
-                let Ok(Ok(n)) =
-                    tokio::time::timeout(Duration::from_secs(3), stream.read(&mut buf)).await
+                let Ok(Some((head, body_part))) =
+                    tokio::time::timeout(Duration::from_secs(4), read_full_http_request(&mut stream))
+                        .await
                 else {
                     return;
                 };
-                if n == 0 {
-                    return;
-                }
-                let req_str = String::from_utf8_lossy(&buf[..n]);
-                let first_line = req_str.lines().next().unwrap_or("");
+                let first_line = head.lines().next().unwrap_or("");
 
                 if first_line.starts_with("OPTIONS ") {
                     let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -424,7 +692,6 @@ pub fn start_loopback_bridge(local_wake: Arc<Notify>) {
 
                 let mut ok = false;
                 if first_line.starts_with("POST /api/web-quota")
-                    && let Some((_, body_part)) = req_str.split_once("\r\n\r\n")
                     && let Ok(val) = serde_json::from_str::<Value>(body_part.trim())
                     && let Some(pid) = val["providerId"].as_str()
                     && let Some(payload) = val.get("payload")
@@ -467,5 +734,32 @@ mod tests {
         let extracted = extract_exe_from_lnk(&lnk, "turbo.exe").unwrap();
         assert_eq!(extracted, PathBuf::from(r"F:\程序\turbo\turbo.exe"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fragmented_tcp_http_request_reassembles_body_completely() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let client = tokio::spawn(async move {
+                let mut s = TcpStream::connect(addr).await.unwrap();
+                let body = r#"{"providerId":"volcengine-coding","payload":{"windows":[{"id":"5h","label":"5h","usedPercent":22.5}]}}"#;
+                let head = format!(
+                    "POST /api/web-quota HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                );
+                // Send headers and body in two separate TCP writes!
+                s.write_all(head.as_bytes()).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                s.write_all(body.as_bytes()).await.unwrap();
+            });
+            let (mut srv, _) = listener.accept().await.unwrap();
+            let (head, body) = read_full_http_request(&mut srv).await.unwrap();
+            client.await.unwrap();
+            assert!(head.starts_with("POST /api/web-quota"));
+            let v: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(v["providerId"], "volcengine-coding");
+        });
     }
 }

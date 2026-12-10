@@ -293,9 +293,10 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
 async fn refresh_local(app: &AppHandle, state: &Arc<AppState>) {
     let _guard = state.refreshing.lock().await;
     let cfg = config::load().unwrap_or_default();
+    let prev = state.snaps.lock().await.clone();
     let snaps = {
         let mut cache_guard = state.cache.lock().await;
-        providers::fetch_local_fast(&state.ctx, &cfg, &mut cache_guard).await
+        providers::fetch_local_fast(&state.ctx, &cfg, &mut cache_guard, &prev).await
     };
     let is_en = cfg.is_en();
     let fired = state.alerts.lock().await.evaluate_localized(
@@ -645,7 +646,12 @@ fn cli_status(json: bool, fast_local: bool) -> i32 {
     };
     let mut cache = cache::StabilityCache::load_from_disk();
     let snaps = if fast_local {
-        rt.block_on(providers::fetch_local_fast(&providers::Ctx::new(), &cfg, &mut cache))
+        rt.block_on(providers::fetch_local_fast(
+            &providers::Ctx::new(),
+            &cfg,
+            &mut cache,
+            &[],
+        ))
     } else {
         rt.block_on(providers::fetch_all(
             &providers::Ctx::new(),

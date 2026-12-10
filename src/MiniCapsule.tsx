@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { CapsuleOrientation, Config, DisplayMode, ProviderSnapshot } from "./types";
 import { level, representativeUsedPercent } from "./pace";
 import { BrandIcon } from "./BrandIcon";
+import { APP_CATALOG } from "./AppPicker";
 import { I18N, localizeBackendText, resolveLang, type ResolvedLang } from "./i18n";
 
 interface DockSlot {
@@ -13,7 +14,7 @@ interface DockSlot {
   badgeText: string;
   showBar: boolean;
   barPct: number;
-  lv: "ok" | "warn" | "critical" | "none";
+  lv: "ok" | "warn" | "critical" | "none" | "muted";
 }
 
 function compactCreditsBadge(detail: string, fallback: string): string {
@@ -38,54 +39,120 @@ function buildSlots(
   lang: ResolvedLang,
 ): DockSlot[] {
   const hasExplicitWhitelist = enabledApps != null && enabledApps.length > 0;
-  const enabledSet = new Set(enabledApps ?? []);
   const hiddenSet = new Set([...(disabled ?? []), ...(capsuleHidden ?? [])]);
-  const slots: DockSlot[] = [];
-
+  const snapMap = new Map<string, ProviderSnapshot>();
   for (const s of snaps) {
-    if (hiddenSet.has(s.id)) continue;
-    if (
-      hasExplicitWhitelist &&
-      !s.id.startsWith("account:") &&
-      !(autoDiscover && s.id.startsWith("ccswitch:")) &&
-      !enabledSet.has(s.id)
-    ) {
+    snapMap.set(s.id, s);
+  }
+
+  // Build ordered target IDs: every app explicitly checked in `enabledApps` MUST appear on the dock/tab bar
+  // (plus any active user-added `account:*` or deduplicated `ccswitch:*`), in exact selection order!
+  const orderedIds: string[] = [];
+  if (hasExplicitWhitelist) {
+    for (const id of enabledApps!) {
+      if (!hiddenSet.has(id) && !orderedIds.includes(id)) {
+        orderedIds.push(id);
+      }
+    }
+    for (const s of snaps) {
+      if (
+        !hiddenSet.has(s.id) &&
+        !orderedIds.includes(s.id) &&
+        (s.id.startsWith("account:") || (autoDiscover && s.id.startsWith("ccswitch:")))
+      ) {
+        orderedIds.push(s.id);
+      }
+    }
+  } else {
+    for (const s of snaps) {
+      if (!hiddenSet.has(s.id)) {
+        orderedIds.push(s.id);
+      }
+    }
+  }
+
+  const slots: DockSlot[] = [];
+  for (const id of orderedIds) {
+    const s = snapMap.get(id);
+    if (!s) {
+      const cat = APP_CATALOG.find((a) => a.id === id);
+      if (!cat) continue;
+      slots.push({
+        id,
+        rawName: cat.zh,
+        name: lang === "en" ? cat.en : cat.zh,
+        badgeText: lang === "en" ? "Sync" : "待同步",
+        showBar: false,
+        barPct: 0,
+        lv: "muted",
+      });
+      if (slots.length >= 12) break;
       continue;
     }
-    if (s.status.kind !== "ok" || s.windows.length === 0) continue;
 
-    const rep = representativeUsedPercent(s.windows);
     const localizedName = localizeBackendText(s.name, lang);
-    if (rep != null) {
-      const tightestUsed = rep.usedPercent;
-      const lv = level(tightestUsed, warn, critical);
-      const shown =
-        displayMode === "remaining"
-          ? Math.max(0, Math.round(100 - tightestUsed))
-          : Math.min(100, Math.round(tightestUsed));
-      const poolSub = localizeBackendText(rep.label, lang);
+    if (s.status.kind === "notConfigured") {
       slots.push({
         id: s.id,
         rawName: s.name,
-        name: s.windows.length > 2 ? `${localizedName} · ${poolSub}` : localizedName,
-        badgeText: `${shown}%`,
-        showBar: true,
-        barPct: shown,
-        lv,
+        name: `${localizedName} · ${localizeBackendText(s.status.hint, lang)}`,
+        badgeText: lang === "en" ? "Sync" : "待同步",
+        showBar: false,
+        barPct: 0,
+        lv: "muted",
       });
-    } else {
-      // Credits / Points / Balance platform: show ONLY remaining credits number, NO percentage bar!
-      const firstDetail = s.windows[0]?.detail ?? "";
-      const short = compactCreditsBadge(firstDetail, I18N[lang].dockOnlineShort);
+    } else if (s.status.kind === "error") {
+      slots.push({
+        id: s.id,
+        rawName: s.name,
+        name: `${localizedName} · ${localizeBackendText(s.status.message, lang)}`,
+        badgeText: "!",
+        showBar: false,
+        barPct: 0,
+        lv: "critical",
+      });
+    } else if (s.windows.length === 0) {
       slots.push({
         id: s.id,
         rawName: s.name,
         name: localizedName,
-        badgeText: short,
+        badgeText: I18N[lang].dockOnlineShort,
         showBar: false,
         barPct: 0,
-        lv: "none",
+        lv: "muted",
       });
+    } else {
+      const rep = representativeUsedPercent(s.windows);
+      if (rep != null) {
+        const tightestUsed = rep.usedPercent;
+        const lv = level(tightestUsed, warn, critical);
+        const shown =
+          displayMode === "remaining"
+            ? Math.max(0, Math.round(100 - tightestUsed))
+            : Math.min(100, Math.round(tightestUsed));
+        const poolSub = localizeBackendText(rep.label, lang);
+        slots.push({
+          id: s.id,
+          rawName: s.name,
+          name: s.windows.length > 2 ? `${localizedName} · ${poolSub}` : localizedName,
+          badgeText: `${shown}%`,
+          showBar: true,
+          barPct: shown,
+          lv,
+        });
+      } else {
+        const firstDetail = s.windows[0]?.detail ?? "";
+        const short = compactCreditsBadge(firstDetail, I18N[lang].dockOnlineShort);
+        slots.push({
+          id: s.id,
+          rawName: s.name,
+          name: localizedName,
+          badgeText: short,
+          showBar: false,
+          barPct: 0,
+          lv: "none",
+        });
+      }
     }
     if (slots.length >= 12) break;
   }

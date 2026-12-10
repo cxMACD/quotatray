@@ -137,6 +137,29 @@ describe("QuotaTray Whitelist App Picker, Web Agents & Credits-Only Rules", () =
     expect(container.querySelectorAll("button.dock-slot").length).toBe(1);
   });
 
+  it("always shows explicitly checked apps like Volcengine on the desktop tab bar even before first sync", () => {
+    const snaps: ProviderSnapshot[] = [
+      {
+        id: "volcengine-coding",
+        name: "火山方舟 Coding Plan",
+        category: "codingPlan",
+        plan: null,
+        source: "",
+        status: { kind: "notConfigured", hint: "点击用 Turbo 浏览器同步" },
+        fetchedAt: Date.now(),
+        windows: [],
+      },
+    ];
+    const cfg: Config = {
+      ...DEFAULT_CONFIG,
+      enabledApps: ["volcengine-coding", "aliyun-coding"],
+    };
+    const { container } = render(<MiniCapsule snaps={snaps} config={cfg} inTauri={false} />);
+    // Both checked apps (one notConfigured in snaps, one newly checked before snaps loaded) appear on the tab bar!
+    expect(container.querySelectorAll("button.dock-slot").length).toBe(2);
+    expect(screen.getAllByText("待同步").length).toBe(2);
+  });
+
   it("displays stale cache badge during transient network fallback", () => {
     const staleSnap: ProviderSnapshot = {
       id: "grok-web",

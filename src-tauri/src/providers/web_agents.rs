@@ -11,7 +11,7 @@
 //!   and remaining credits, delivering JSON back to Rust via `.on_document_title_changed("__QT_QUOTA__:")`
 //!   so external websites NEVER receive `__TAURI_INTERNALS__` IPC privileges.
 
-use super::{as_f64, as_i64, codex, read_json, Ctx};
+use super::{as_f64, as_i64, codex, coding_plans, read_json, Ctx};
 use crate::config::{app_home_dir, atomic_write};
 use crate::model::{epoch_to_ms, now_ms, parse_rfc3339_ms, FetchError, Fetched, QuotaWindow};
 use serde::{Deserialize, Serialize};
@@ -157,18 +157,49 @@ pub fn parse_incoming_web_payload(
         "chatgpt-web" => parse_chatgpt_payload(body, now),
         "grok-web" => parse_grok_payload(body, now),
         "muse-web" => parse_muse_payload(body, now),
-        "aliyun-coding" => parse_generic_web_windows(
-            body,
-            "百炼 Coding Plan",
-            "阿里云百炼 (Turbo 浏览器同步)",
-            now,
-        ),
-        "volcengine-coding" => parse_generic_web_windows(
-            body,
-            "方舟 Coding Plan",
-            "火山方舟 (Turbo 浏览器同步)",
-            now,
-        ),
+        "aliyun-coding" => {
+            let api_parsed = coding_plans::parse_aliyun_coding(body, now);
+            if !api_parsed.windows.is_empty() {
+                return Some(StoredWebQuota {
+                    plan: api_parsed.plan,
+                    source: "阿里云百炼 (Turbo 浏览器同步)".into(),
+                    saved_at_ms: now,
+                    windows: api_parsed.windows,
+                });
+            }
+            parse_generic_web_windows(
+                body,
+                "百炼 Coding Plan",
+                "阿里云百炼 (Turbo 浏览器同步)",
+                now,
+            )
+        }
+        "volcengine-coding" => {
+            let volc_parsed = coding_plans::parse_volcengine_seat_usages(body, None);
+            if !volc_parsed.windows.is_empty() {
+                return Some(StoredWebQuota {
+                    plan: volc_parsed.plan,
+                    source: "火山方舟 (Turbo 浏览器同步)".into(),
+                    saved_at_ms: now,
+                    windows: volc_parsed.windows,
+                });
+            }
+            let generic_api = coding_plans::parse_aliyun_coding(body, now);
+            if !generic_api.windows.is_empty() {
+                return Some(StoredWebQuota {
+                    plan: Some("方舟 Coding Plan".into()),
+                    source: "火山方舟 (Turbo 浏览器同步)".into(),
+                    saved_at_ms: now,
+                    windows: generic_api.windows,
+                });
+            }
+            parse_generic_web_windows(
+                body,
+                "方舟 Coding Plan",
+                "火山方舟 (Turbo 浏览器同步)",
+                now,
+            )
+        }
         _ => None,
     }
 }
@@ -468,5 +499,28 @@ mod tests {
         // Bonus token pack MUST be pure credits without percentage bar!
         assert_eq!(parsed.windows[1].used_percent, None);
         assert_eq!(parsed.windows[1].detail.as_deref(), Some("1.00B 积分"));
+    }
+
+    #[test]
+    fn parses_intercepted_volcengine_and_aliyun_console_xhr_payloads() {
+        let now = parse_rfc3339_ms("2026-12-10T00:00:00Z").unwrap();
+        let volc = parse_incoming_web_payload(
+            "volcengine-coding",
+            &json!({ "Result": { "Data": [{ "ShortTermUsage": 15.0, "WeeklyUsage": 42.0 }] } }),
+            now,
+        )
+        .unwrap();
+        assert_eq!(volc.windows.len(), 2);
+        assert_eq!(volc.windows[0].used_percent, Some(15.0));
+
+        let ali = parse_incoming_web_payload(
+            "aliyun-coding",
+            &json!({ "fiveHour": { "used": 90, "limit": 300 }, "weekly": { "used": 500, "limit": 2000 } }),
+            now,
+        )
+        .unwrap();
+        assert_eq!(ali.windows.len(), 2);
+        assert_eq!(ali.windows[0].used_percent, Some(30.0));
+        assert_eq!(ali.windows[1].used_percent, Some(25.0));
     }
 }

@@ -576,6 +576,11 @@ body,
 .dock-pct.critical {
   color: var(--bar-critical);
 }
+.dock-pct.muted {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
 
 .dock-bar {
   width: 32px;
