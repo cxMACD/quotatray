@@ -69,6 +69,7 @@ pub fn login_url_for(provider_id: &str) -> Option<(&'static str, &'static str)> 
     }
 }
 
+#[cfg(windows)]
 pub fn headless_probe_url_for(provider_id: &str) -> Option<(&'static str, &'static str)> {
     match provider_id {
         "chatgpt-web" => Some(("ChatGPT", "https://chatgpt.com/")),

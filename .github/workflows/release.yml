@@ -1,5 +1,8 @@
 name: Release
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 on:
   push:
     tags:
@@ -7,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.1.0)"
         required: false
-        default: "v1.0.0"
+        default: "v1.1.0"
 
 jobs:
   build-matrix:
@@ -21,16 +24,8 @@ jobs:
         include:
           - platform: windows-x64
             os: windows-latest
-            target: x86_64-pc-windows-msvc
-            arch_slug: x64
-          - platform: macos-aarch64
+          - platform: macos-universal
             os: macos-latest
-            target: aarch64-apple-darwin
-            arch_slug: aarch64
-          - platform: macos-x64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            arch_slug: x64
 
     steps:
       - uses: actions/checkout@v4
@@ -41,19 +36,26 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        if: matrix.platform == 'windows-x64'
         with:
-          targets: ${{ matrix.target }}
+          targets: x86_64-pc-windows-msvc
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.platform == 'macos-universal'
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          shared-key: rel-${{ matrix.platform }}
+          shared-key: rel-v2-${{ matrix.platform }}
 
       - run: npm ci
       - run: npm test
-      - run: cargo test --target ${{ matrix.target }}
-        if: matrix.platform != 'macos-x64'
+
+      - name: Run Rust Tests
         working-directory: src-tauri
+        run: cargo test
 
       - name: Build Windows Bundles (NSIS, MSI, Portable ZIP)
         if: matrix.platform == 'windows-x64'
@@ -61,23 +63,23 @@ jobs:
         run: |
           $tagName = if ("${{ github.event.inputs.tag }}") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
           $ver = $tagName.TrimStart("v")
-          npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
+          npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi
           if ($LASTEXITCODE -ne 0) { throw "Windows tauri build failed" }
 
           $outDir = "dist-bundles"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          $relRoot = "src-tauri/target/${{ matrix.target }}/release"
+          $relRoot = "src-tauri/target/x86_64-pc-windows-msvc/release"
 
           Copy-Item "$relRoot/bundle/nsis/*-setup.exe" $outDir
           Copy-Item "$relRoot/bundle/msi/*.msi" $outDir
 
           $stage = Join-Path $env:TEMP "quotatray-portable-$ver"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "$relRoot/quotatray.exe", "README.md", "README.zh-CN.md", "LICENSE" $stage
+          Copy-Item "$relRoot/quotatray.exe", "README.md", "README.zh-CN.md", "README.ja.md", "LICENSE" $stage
           Compress-Archive -Path "$stage/*" -DestinationPath "$outDir/QuotaTray_${ver}_x64_portable.zip" -Force
 
-      - name: Build macOS Bundles (DMG & App ZIP)
-        if: startsWith(matrix.platform, 'macos-')
+      - name: Build macOS Bundles (Apple Silicon aarch64 & Intel x64 DMGs)
+        if: matrix.platform == 'macos-universal'
         shell: bash
         run: |
           set -euo pipefail
@@ -85,16 +87,20 @@ jobs:
           if [ -z "$TAG_NAME" ]; then TAG_NAME="${{ github.ref_name }}"; fi
           VER="${TAG_NAME#v}"
 
-          npx tauri build --target ${{ matrix.target }} --bundles app,dmg
-
           mkdir -p dist-bundles
-          REL_ROOT="src-tauri/target/${{ matrix.target }}/release"
-          for dmg in "$REL_ROOT"/bundle/dmg/*.dmg; do
-            cp "$dmg" "dist-bundles/QuotaTray_${VER}_${{ matrix.arch_slug }}.dmg"
+
+          for ENTRY in "aarch64-apple-darwin:aarch64" "x86_64-apple-darwin:x64"; do
+            TARGET="${ENTRY%%:*}"
+            SLUG="${ENTRY##*:}"
+            npx tauri build --target "$TARGET" --bundles app,dmg
+            REL_ROOT="src-tauri/target/$TARGET/release"
+            for dmg in "$REL_ROOT"/bundle/dmg/*.dmg; do
+              cp "$dmg" "dist-bundles/QuotaTray_${VER}_${SLUG}.dmg"
+            done
+            ditto -c -k --sequesterRsrc --keepParent \
+              "$REL_ROOT/bundle/macos/QuotaTray.app" \
+              "dist-bundles/QuotaTray_${VER}_${SLUG}_macos_app.zip"
           done
-          ditto -c -k --sequesterRsrc --keepParent \
-            "$REL_ROOT/bundle/macos/QuotaTray.app" \
-            "dist-bundles/QuotaTray_${VER}_${{ matrix.arch_slug }}_macos_app.zip"
 
       - name: Upload Matrix Artifacts
         uses: actions/upload-artifact@v4
@@ -147,7 +153,7 @@ jobs:
           tag_name: ${{ steps.notes.outputs.tag }}
           name: QuotaTray ${{ steps.notes.outputs.tag }}
           body_path: ${{ steps.notes.outputs.body_path }}
-          generate_release_notes: true
+          generate_release_notes: ${{ steps.notes.outputs.body_path == '' }}
           make_latest: "true"
           files: |
             raw-artifacts/*

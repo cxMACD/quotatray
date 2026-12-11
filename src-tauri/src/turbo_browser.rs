@@ -17,9 +17,12 @@
 use crate::config::{app_home_dir, atomic_write};
 use crate::model::now_ms;
 use crate::providers::web_agents;
-use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use serde_json::Value;
+#[cfg(any(windows, test))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +31,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
 pub const BRIDGE_PORT: u16 = 19321;
+#[cfg(windows)]
 static HEADLESS_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub fn extension_dir() -> PathBuf {
@@ -232,7 +236,9 @@ fn snapshot_turbo_cookies_to_mirror(source_ud: &Path, dest_mirror: &Path) -> Res
 }
 
 /// Minimal RFC 6455 loopback WebSocket client for evaluating 1 JS expression on a headless CDP tab.
+#[cfg(windows)]
 async fn cdp_eval_expression(ws_url: &str, js_expr: &str) -> Option<String> {
+    use serde_json::json;
     let rest = ws_url.strip_prefix("ws://")?;
     let (host_port, path) = rest.split_once('/')?;
     let mut stream = tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(host_port))
@@ -366,7 +372,7 @@ pub async fn sync_headless_from_existing_turbo(
     #[cfg(not(windows))]
     {
         let _ = (http, target_ids, local_wake);
-        return Ok(0);
+        Ok(0)
     }
 
     #[cfg(windows)]
@@ -545,6 +551,7 @@ pub async fn sync_headless_from_existing_turbo(
     }
 }
 
+#[cfg(windows)]
 fn cdp_probe_expression_for(provider_id: &str) -> &'static str {
     match provider_id {
         "chatgpt-web" => r#"(async () => {
