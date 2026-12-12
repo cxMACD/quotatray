@@ -235,11 +235,26 @@ export default function App() {
     await persistConfig({ ...config, showCapsule: !config.showCapsule });
   };
 
-  const closeToTray = () => {
+  const closeToTray = useCallback(() => {
     if (!demo) {
       invoke("hide_popover").catch(() => {});
     }
-  };
+  }, [demo]);
+
+  useEffect(() => {
+    if (isCapsuleView || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (viewMode !== "list") {
+          setViewMode("list");
+        } else {
+          closeToTray();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [viewMode, closeToTray]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -396,6 +411,18 @@ export default function App() {
                 strokeWidth="1.5"
                 strokeLinecap="round"
               />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={closeToTray}
+            title={t.minimizeToTray}
+            aria-label={t.minimizeToTray}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <path d="M3.5 8.5H12.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
           </button>
 

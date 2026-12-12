@@ -212,13 +212,34 @@ export function MiniCapsule({
   );
 
   const isVertical = config.capsuleOrientation === "vertical";
+  const isMinimized = Boolean(config.capsuleMinimized);
+
+  const miniSummary = useMemo(() => {
+    if (slots.length === 0) {
+      return { badgeText: "QT", lv: "muted" as const };
+    }
+    const rank: Record<DockSlot["lv"], number> = {
+      critical: 4,
+      warn: 3,
+      ok: 2,
+      none: 1,
+      muted: 0,
+    };
+    let best = slots[0];
+    for (const s of slots) {
+      if (rank[s.lv] > rank[best.lv]) {
+        best = s;
+      }
+    }
+    return { badgeText: best.badgeText, lv: best.lv };
+  }, [slots]);
 
   const syncWindowToIntrinsicBounds = (force = false) => {
     if (!inTauri || !stripRef.current) return;
     const el = stripRef.current;
     const rect = el.getBoundingClientRect();
-    const width = Math.max(40, el.offsetWidth, Math.ceil(rect.width));
-    const height = Math.max(40, el.offsetHeight, Math.ceil(rect.height));
+    const width = Math.max(28, el.offsetWidth, Math.ceil(rect.width));
+    const height = Math.max(28, el.offsetHeight, Math.ceil(rect.height));
     const prev = lastSizeRef.current;
     if (!force && Math.abs(width - prev.w) < 1 && Math.abs(height - prev.h) < 1) {
       return;
@@ -231,7 +252,7 @@ export function MiniCapsule({
     syncWindowToIntrinsicBounds(true);
     const raf = requestAnimationFrame(() => syncWindowToIntrinsicBounds(false));
     return () => cancelAnimationFrame(raf);
-  }, [inTauri, isVertical, slots.length, lang, config.displayMode]);
+  }, [inTauri, isVertical, isMinimized, slots.length, lang, config.displayMode]);
 
   useEffect(() => {
     if (!inTauri || !stripRef.current || typeof ResizeObserver === "undefined") return;
@@ -271,7 +292,7 @@ export function MiniCapsule({
     if (target?.closest(".dock-controls")) {
       return;
     }
-    const slotBtn = target?.closest("button.dock-slot") as HTMLButtonElement | null;
+    const slotBtn = target?.closest("button.dock-slot, button.dock-mini-pill") as HTMLButtonElement | null;
     if (!slotBtn) {
       e.preventDefault();
       startNativeDrag();
@@ -370,7 +391,61 @@ export function MiniCapsule({
     }
   };
 
+  const toggleCapsuleMinimize = () => {
+    const next: Config = { ...config, capsuleMinimized: !isMinimized };
+    setHovered(false);
+    setControlsHovered(false);
+    onUpdateConfig?.(next);
+    if (inTauri) {
+      invoke("save_config", { cfg: next }).catch(() => {});
+    }
+  };
+
   const ghostDimmed = config.capsuleGhost && hovered && !controlsHovered;
+
+  if (isMinimized) {
+    return (
+      <div
+        ref={stripRef}
+        className={`dock-strip minimized ${ghostDimmed ? "ghosted" : ""}`}
+        onPointerDown={handleStripPointerDown}
+        onPointerMove={handleStripPointerMove}
+        onPointerUp={handleStripPointerUp}
+        onPointerCancel={handleStripPointerUp}
+        onClickCapture={handleClickCapture}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => {
+          setHovered(false);
+          setControlsHovered(false);
+          dragOriginRef.current = null;
+        }}
+      >
+        <button
+          type="button"
+          className="dock-mini-pill"
+          onClick={toggleCapsuleMinimize}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            openPopover();
+          }}
+          title={t.dockRestoreTip}
+          aria-label={t.dockRestoreAria}
+        >
+          <svg width="15" height="15" viewBox="0 0 20 20" className="brand-ring" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.2" stroke="currentColor" strokeOpacity="0.26" strokeWidth="2.4" fill="none" />
+            <path
+              d="M10 2.8 A7.2 7.2 0 1 1 3.7 13.5"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              fill="none"
+            />
+          </svg>
+          <span className={`dock-pct ${miniSummary.lv}`}>{miniSummary.badgeText}</span>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -469,6 +544,18 @@ export function MiniCapsule({
               strokeLinecap="round"
               strokeLinejoin="round"
             />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          className="dock-btn"
+          onClick={toggleCapsuleMinimize}
+          title={t.dockMinimizeTip}
+          aria-label={t.dockMinimizeAria}
+        >
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+            <path d="M3.5 8H12.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
         </button>
 

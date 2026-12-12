@@ -17,8 +17,12 @@ pub struct Config {
     pub critical_percent: f64,
     /// Keep popover open when focus leaves the window.
     pub pinned: bool,
+    /// Automatically launch QuotaTray in the system tray when logging into the OS (enabled by default).
+    pub launch_at_login: bool,
     /// Show the always-on-top multi-agent desktop dock strip capsule.
     pub show_capsule: bool,
+    /// Collapse the desktop dock strip into a compact mini-pill badge without hiding it completely.
+    pub capsule_minimized: bool,
     /// "horizontal" | "vertical"
     pub capsule_orientation: String,
     /// Fade dock capsule to ghost opacity on mouse hover so it never blocks coding.
@@ -61,7 +65,9 @@ impl Default for Config {
             warn_percent: 80.0,
             critical_percent: 95.0,
             pinned: false,
+            launch_at_login: true,
             show_capsule: true,
+            capsule_minimized: false,
             capsule_orientation: "horizontal".into(),
             capsule_ghost: true,
             capsule_x: None,
@@ -270,8 +276,14 @@ mod tests {
         .unwrap();
         assert_eq!(c.poll_minutes, 1);
         assert_eq!(c.theme, "obsidian-glass");
+        assert!(c.launch_at_login);
+        assert!(!c.capsule_minimized);
         assert_eq!(c.accounts.len(), 1);
         assert_eq!(c.accounts[0].resolve_key().as_deref(), Some("sk-1"));
+
+        let c_off = parse(r#"{"launchAtLogin": false, "capsuleMinimized": true}"#).unwrap();
+        assert!(!c_off.launch_at_login);
+        assert!(c_off.capsule_minimized);
     }
 
     #[test]

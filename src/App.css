@@ -504,6 +504,29 @@ body,
   padding: 8px 5px;
 }
 
+.dock-strip.minimized {
+  padding: 4px 5px;
+  border-radius: 999px;
+}
+
+.dock-mini-pill {
+  appearance: none;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  color: var(--text);
+  transition: background 140ms ease;
+}
+.dock-mini-pill:hover {
+  background: var(--card-subtle);
+}
+
 .dock-grip {
   display: grid;
   place-items: center;

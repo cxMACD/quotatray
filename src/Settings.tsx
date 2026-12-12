@@ -13,7 +13,9 @@ export const DEFAULT_CONFIG: Config = {
   warnPercent: 80,
   criticalPercent: 95,
   pinned: false,
+  launchAtLogin: true,
   showCapsule: true,
+  capsuleMinimized: false,
   capsuleOrientation: "horizontal",
   capsuleGhost: true,
   hotkey: "Alt+Q",
@@ -102,7 +104,7 @@ export function Settings({
   const [pollInput, setPollInput] = useState<string>(String((initial ?? DEFAULT_CONFIG).pollMinutes));
   const [warnInput, setWarnInput] = useState<string>(String((initial ?? DEFAULT_CONFIG).warnPercent));
   const [critInput, setCritInput] = useState<string>(String((initial ?? DEFAULT_CONFIG).criticalPercent));
-  const [autostart, setAutostart] = useState(false);
+  const [autostart, setAutostart] = useState<boolean>(initial?.launchAtLogin ?? true);
   const [showIdeTokens, setShowIdeTokens] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -289,10 +291,12 @@ export function Settings({
 
   const toggleAutostart = async (next: boolean) => {
     setAutostart(next);
+    setCfg((prev) => ({ ...prev, launchAtLogin: next }));
     if (!demo) {
       try {
         const actual = await invoke<boolean>("set_autostart", { enabled: next });
         setAutostart(actual);
+        setCfg((prev) => ({ ...prev, launchAtLogin: actual }));
       } catch (e) {
         setError(String(e));
       }

@@ -84,6 +84,7 @@ async fn save_config(
         .await
         .map_err(|e| format!("保存配置任务异常: {e}"))??;
     state.pinned.store(cfg.pinned, Ordering::Relaxed);
+    sync_autostart(&app, cfg.launch_at_login);
     sync_capsule_window(&app, cfg.show_capsule, cfg.capsule_x, cfg.capsule_y);
     register_hotkey(&app, &cfg.hotkey);
     update_tray_menu(&app, cfg.is_en());
@@ -130,10 +131,22 @@ fn hide_popover(app: AppHandle, state: State<'_, Arc<AppState>>) {
     }
 }
 
+fn sync_autostart(app: &AppHandle, enabled: bool) {
+    use tauri_plugin_autostart::ManagerExt;
+    let mgr = app.autolaunch();
+    if enabled {
+        let _ = mgr.enable();
+    } else if mgr.is_enabled().unwrap_or(false) {
+        let _ = mgr.disable();
+    }
+}
+
 #[tauri::command]
 async fn get_autostart(app: AppHandle) -> bool {
     use tauri_plugin_autostart::ManagerExt;
-    app.autolaunch().is_enabled().unwrap_or(false)
+    app.autolaunch()
+        .is_enabled()
+        .unwrap_or_else(|_| config::load().map(|c| c.launch_at_login).unwrap_or(true))
 }
 
 #[tauri::command]
@@ -145,7 +158,14 @@ async fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
     } else {
         mgr.disable().map_err(|e| format!("关闭开机自启失败: {e}"))?;
     }
-    Ok(mgr.is_enabled().unwrap_or(enabled))
+    let actual = mgr.is_enabled().unwrap_or(enabled);
+    if let Ok(mut cfg) = config::load() {
+        cfg.launch_at_login = actual;
+        let _ = config::save(&cfg);
+        update_tray_menu(&app, cfg.is_en());
+        let _ = app.emit("config-updated", &cfg);
+    }
+    Ok(actual)
 }
 
 #[tauri::command]
@@ -158,8 +178,8 @@ fn start_capsule_drag(app: AppHandle) {
 #[tauri::command]
 fn resize_capsule(app: AppHandle, state: State<'_, Arc<AppState>>, width: f64, height: f64) {
     if let Some(w) = app.get_webview_window("capsule") {
-        let cw = width.clamp(36.0, 980.0);
-        let ch = height.clamp(36.0, 900.0);
+        let cw = width.clamp(28.0, 980.0);
+        let ch = height.clamp(28.0, 900.0);
         let _ = w.set_size(Size::Logical(LogicalSize::new(cw, ch)));
 
         // Keep the capsule fully inside the monitor work area when flipping horizontal <-> vertical near edges.
@@ -458,7 +478,7 @@ fn sync_capsule_window(
         )
         .title("QuotaTray Capsule")
         .inner_size(CAPSULE_W, CAPSULE_H)
-        .min_inner_size(36.0, 36.0)
+        .min_inner_size(28.0, 28.0)
         .decorations(false)
         .transparent(true)
         .resizable(false)
@@ -573,27 +593,57 @@ fn register_hotkey(app: &AppHandle, shortcut_str: &str) {
 }
 
 fn build_tray_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
-    let (open_lbl, cap_lbl, ref_lbl, quit_lbl) = if is_en {
+    use tauri_plugin_autostart::ManagerExt;
+    let auto_on = app
+        .autolaunch()
+        .is_enabled()
+        .unwrap_or_else(|_| config::load().map(|c| c.launch_at_login).unwrap_or(true));
+    let (open_lbl, cap_lbl, min_lbl, auto_lbl, ref_lbl, quit_lbl) = if is_en {
         (
             "Show Quota Panel (Alt+Q)",
             "Toggle Desktop Dock Strip",
+            "Minimize / Restore Dock Strip",
+            if auto_on {
+                "✓ Launch at Login (Enabled)"
+            } else {
+                "Enable Launch at Login"
+            },
             "Refresh Quotas Now",
             "Quit QuotaTray",
         )
     } else {
         (
             "显示额度面板 (Alt+Q)",
-            "切换桌面多图标胶囊条",
+            "显示 / 隐藏桌面胶囊条",
+            "最小化 / 展开桌面胶囊条",
+            if auto_on {
+                "✓ 开机自动启动（已开启）"
+            } else {
+                "开启开机自动启动"
+            },
             "立即同步额度",
             "退出 QuotaTray",
         )
     };
     let open = MenuItem::with_id(app, "open", open_lbl, true, None::<&str>)?;
     let capsule = MenuItem::with_id(app, "capsule", cap_lbl, true, None::<&str>)?;
+    let cap_min = MenuItem::with_id(app, "capsule_min", min_lbl, true, None::<&str>)?;
+    let autostart_item = MenuItem::with_id(app, "autostart", auto_lbl, true, None::<&str>)?;
     let refresh_item = MenuItem::with_id(app, "refresh", ref_lbl, true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", quit_lbl, true, None::<&str>)?;
-    Menu::with_items(app, &[&open, &capsule, &refresh_item, &sep, &quit])
+    Menu::with_items(
+        app,
+        &[
+            &open,
+            &capsule,
+            &cap_min,
+            &autostart_item,
+            &refresh_item,
+            &sep,
+            &quit,
+        ],
+    )
 }
 
 fn update_tray_menu(app: &AppHandle, is_en: bool) {
@@ -630,6 +680,24 @@ fn build_tray(app: &AppHandle, is_en: bool) -> tauri::Result<()> {
                     cfg.show_capsule = !cfg.show_capsule;
                     let _ = config::save(&cfg);
                     sync_capsule_window(app, cfg.show_capsule, cfg.capsule_x, cfg.capsule_y);
+                    let _ = app.emit("config-updated", &cfg);
+                }
+            }
+            "capsule_min" => {
+                if let Ok(mut cfg) = config::load() {
+                    cfg.show_capsule = true;
+                    cfg.capsule_minimized = !cfg.capsule_minimized;
+                    let _ = config::save(&cfg);
+                    sync_capsule_window(app, true, cfg.capsule_x, cfg.capsule_y);
+                    let _ = app.emit("config-updated", &cfg);
+                }
+            }
+            "autostart" => {
+                if let Ok(mut cfg) = config::load() {
+                    cfg.launch_at_login = !cfg.launch_at_login;
+                    sync_autostart(app, cfg.launch_at_login);
+                    let _ = config::save(&cfg);
+                    update_tray_menu(app, cfg.is_en());
                     let _ = app.emit("config-updated", &cfg);
                 }
             }
@@ -829,7 +897,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            None,
+            Some(vec!["--minimized"]),
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
@@ -893,6 +961,11 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            let started_minimized = args
+                .iter()
+                .any(|a| a == "--minimized" || a == "--autostart" || a == "--silent");
+
+            sync_autostart(app.handle(), initial_cfg.launch_at_login);
             build_tray(app.handle(), initial_cfg.is_en())?;
             register_hotkey(app.handle(), &initial_cfg.hotkey);
             sync_capsule_window(
@@ -902,7 +975,9 @@ pub fn run() {
                 initial_cfg.capsule_y,
             );
 
-            show_popover(app.handle(), &state, None);
+            if !started_minimized {
+                show_popover(app.handle(), &state, None);
+            }
 
             // Pre-warm local OS app icons off the UI thread & start the Turbo Browser loopback bridge
             std::thread::spawn(|| {

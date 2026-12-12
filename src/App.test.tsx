@@ -35,11 +35,14 @@ describe("QuotaTray Whitelist App Picker, Web Agents & Credits-Only Rules", () =
     expect(screen.getByText("1610 积分")).toBeTruthy();
   });
 
-  it("defaults production whitelist to ['antigravity'] and toggles apps via '+ 应用' whitelist picker", () => {
+  it("defaults production whitelist to ['antigravity'], enables launchAtLogin by default, and renders minimize button", () => {
     expect(DEFAULT_CONFIG.enabledApps).toEqual(["antigravity"]);
     expect(DEFAULT_CONFIG.autoDiscover).toBe(false);
+    expect(DEFAULT_CONFIG.launchAtLogin).toBe(true);
+    expect(DEFAULT_CONFIG.capsuleMinimized).toBe(false);
 
     const { container } = render(<App />);
+    expect(screen.getByLabelText("最小化至托盘")).toBeTruthy();
     expect(screen.getByText("Meta Muse")).toBeTruthy();
 
     // Open "+ 应用" whitelist picker from header bar
@@ -177,8 +180,39 @@ describe("QuotaTray Whitelist App Picker, Web Agents & Credits-Only Rules", () =
     fireEvent.pointerUp(flipBtn, { button: 0, pointerId: 1 });
     fireEvent.click(flipBtn);
     expect(currentCfg.capsuleOrientation).toBe("horizontal");
-    rerender(<MiniCapsule snaps={snaps} config={currentCfg} inTauri={true} />);
+    rerender(
+      <MiniCapsule
+        snaps={snaps}
+        config={currentCfg}
+        inTauri={true}
+        onUpdateConfig={(next) => {
+          currentCfg = next;
+        }}
+      />,
+    );
     expect(c2.querySelector(".dock-strip")?.classList.contains("horizontal")).toBe(true);
+
+    // Clicking the minimize (`—`) button folds the dock strip into a compact mini-pill, and clicking the pill restores it!
+    const minBtn = c2.querySelector('[aria-label="最小化胶囊条"]') as HTMLButtonElement;
+    expect(minBtn).toBeTruthy();
+    fireEvent.click(minBtn);
+    expect(currentCfg.capsuleMinimized).toBe(true);
+
+    rerender(
+      <MiniCapsule
+        snaps={snaps}
+        config={currentCfg}
+        inTauri={true}
+        onUpdateConfig={(next) => {
+          currentCfg = next;
+        }}
+      />,
+    );
+    expect(c2.querySelector(".dock-strip.minimized")).toBeTruthy();
+    const restorePill = c2.querySelector("button.dock-mini-pill") as HTMLButtonElement;
+    expect(restorePill).toBeTruthy();
+    fireEvent.click(restorePill);
+    expect(currentCfg.capsuleMinimized).toBe(false);
   });
 
   it("displays stale cache badge during transient network fallback", () => {

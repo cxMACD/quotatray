@@ -65,7 +65,9 @@ export interface Config {
   warnPercent: number;
   criticalPercent: number;
   pinned: boolean;
+  launchAtLogin?: boolean;
   showCapsule: boolean;
+  capsuleMinimized?: boolean;
   capsuleOrientation: CapsuleOrientation;
   capsuleGhost: boolean;
   capsuleX?: number | null;
