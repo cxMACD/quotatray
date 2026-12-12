@@ -177,31 +177,35 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px 0 13px;
+  gap: 6px;
+  padding: 0 9px 0 11px;
   border-bottom: 1px solid var(--border);
 }
 
 .title-left {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
+  min-width: 0;
 }
 
 .brand-ring {
   color: var(--bar);
+  flex-shrink: 0;
 }
 
 .brand-title {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 650;
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .mode-pill {
   font: inherit;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 2px 6.5px;
+  padding: 2px 5.5px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--card-subtle);
@@ -219,12 +223,14 @@ body,
 .title-actions {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .icon-btn {
-  width: 27px;
-  height: 27px;
+  width: 25px;
+  height: 25px;
+  flex-shrink: 0;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 7px;

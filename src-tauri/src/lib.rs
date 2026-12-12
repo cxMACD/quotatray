@@ -25,7 +25,7 @@ use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{Mutex, Notify};
 
 const TRAY_ID: &str = "main-tray";
-const POPOVER_W: f64 = 388.0;
+const POPOVER_W: f64 = 412.0;
 const POPOVER_H: f64 = 540.0;
 const CAPSULE_W: f64 = 340.0;
 const CAPSULE_H: f64 = 66.0;
