@@ -203,6 +203,21 @@ fn snapshot_turbo_cookies_to_mirror(source_ud: &Path, dest_mirror: &Path) -> Res
         return Ok(());
     }
 
+    // 1b. Shared-read handle path (<3ms, zero elevation): works when running Chromium opens Cookies with shared read/write/delete
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        if let Ok(mut reader) = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004) // FILE_SHARE_READ | WRITE | DELETE
+            .open(&src_ck)
+            && let Ok(mut writer) = std::fs::File::create(&dst_ck)
+            && std::io::copy(&mut reader, &mut writer).is_ok()
+            && dst_ck.metadata().map(|m| m.len() > 0).unwrap_or(false)
+        {
+            return Ok(());
+        }
+    }
+
     // 2. Live running Turbo Browser path: read-only Win32_ShadowCopy snapshot of `Network\Cookies`
     let src_str = src_ck.display().to_string();
     let Some((drive_colon, rel_after_colon)) = src_str.split_once(":\\") else {
@@ -425,6 +440,11 @@ pub async fn sync_headless_from_existing_turbo(
 
         let mut total_synced = 0usize;
         let mut remaining_targets = web_targets;
+        // Dedicated direct loopback client so system/global HTTP proxies (e.g. 127.0.0.1:7899) NEVER intercept 127.0.0.1 CDP control requests!
+        let loopback_http = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap_or_else(|_| http.clone());
 
         for (prof_idx, src_ud) in source_profiles.into_iter().enumerate() {
             if remaining_targets.is_empty() {
@@ -475,7 +495,7 @@ pub async fn sync_headless_from_existing_turbo(
             let mut ready = false;
             for _ in 0..14 {
                 tokio::time::sleep(Duration::from_millis(250)).await;
-                if http
+                if loopback_http
                     .get(format!("http://127.0.0.1:{cdp_port}/json/version"))
                     .timeout(Duration::from_millis(600))
                     .send()
@@ -491,7 +511,7 @@ pub async fn sync_headless_from_existing_turbo(
                 let mut opened: Vec<(String, String)> = Vec::new();
                 for pid in &remaining_targets {
                     if let Some((_, url)) = web_agents::headless_probe_url_for(pid)
-                        && let Ok(resp) = http
+                        && let Ok(resp) = loopback_http
                             .put(format!("http://127.0.0.1:{cdp_port}/json/new?{url}"))
                             .timeout(Duration::from_secs(4))
                             .send()
@@ -508,7 +528,7 @@ pub async fn sync_headless_from_existing_turbo(
                     tokio::time::sleep(Duration::from_millis(6500)).await;
                 }
 
-                if let Ok(list_resp) = http
+                if let Ok(list_resp) = loopback_http
                     .get(format!("http://127.0.0.1:{cdp_port}/json"))
                     .timeout(Duration::from_secs(3))
                     .send()

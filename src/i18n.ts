@@ -75,6 +75,7 @@ export function localizeBackendText(text: string | null | undefined, lang: Resol
   out = out.replace(/^周限\s*\((.+)\)$/, "Weekly ($1)");
   out = out.replace(/^可用余额\s*(.+)$/, "Balance $1");
   out = out.replace(/·\s*在线网关/g, "· Local Gateway");
+  out = out.replace(/·\s*缓存于\s*(\d+)天前/g, "· Cached $1d ago");
   out = out.replace(/Free 账号/g, "Free Account");
   out = out.replace(/^剩余\s*([\d.,]+)\s*\/\s*([\d.,]+)$/, "$1 / $2 left");
   out = out.replace(/^已用\s*([\d.,]+)\s*\/\s*([\d.,]+)$/, "$1 / $2 used");

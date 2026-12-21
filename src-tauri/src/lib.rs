@@ -781,22 +781,25 @@ fn cli_status(json: bool, fast_local: bool) -> i32 {
     } else {
         rt.block_on(async {
             let stored = providers::web_agents::load_all_stored();
-            let missing_web: Vec<String> = cfg
+            let now = model::now_ms();
+            let stale_or_missing_web: Vec<String> = cfg
                 .enabled_apps
                 .iter()
                 .filter(|id| {
                     matches!(
                         id.as_str(),
                         "chatgpt-web" | "grok-web" | "muse-web" | "aliyun-coding" | "volcengine-coding"
-                    ) && !stored.contains_key(*id)
+                    ) && stored
+                        .get(*id)
+                        .is_none_or(|entry| now - entry.saved_at_ms >= 300_000)
                 })
                 .cloned()
                 .collect();
-            if !missing_web.is_empty() {
+            if !stale_or_missing_web.is_empty() {
                 let dummy_wake = Arc::new(Notify::new());
                 let _ = turbo_browser::sync_headless_from_existing_turbo(
                     &ctx.http,
-                    &missing_web,
+                    &stale_or_missing_web,
                     &dummy_wake,
                 )
                 .await;

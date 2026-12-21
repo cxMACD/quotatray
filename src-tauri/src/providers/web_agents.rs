@@ -145,11 +145,24 @@ pub fn read_cached_web_provider(provider_id: &str, now: i64) -> Option<Fetched> 
         })
         .collect();
 
+    let age_ms = (now - item.saved_at_ms).max(0);
+    let source = format_web_cache_source(&item.source, age_ms);
+
     Some(Fetched {
         plan: item.plan.clone(),
-        source: item.source.clone(),
+        source,
         windows: wins,
     })
+}
+
+pub fn format_web_cache_source(base_source: &str, age_ms: i64) -> String {
+    const DAY_MS: i64 = 86_400_000;
+    if age_ms >= DAY_MS {
+        let days = age_ms / DAY_MS;
+        format!("{base_source} · 缓存于 {days}天前")
+    } else {
+        base_source.to_string()
+    }
 }
 
 /// Parses the JSON emitted by the in-webview same-origin probe script into normalized `QuotaWindow`s.
@@ -733,5 +746,17 @@ mod tests {
             Some(now + (3 * 86400 + 3600) * 1000)
         );
         assert!((dom_parsed.windows[2].used_percent.unwrap() - 0.63).abs() < 0.001);
+    }
+
+    #[test]
+    fn marks_stale_web_cache_source_after_24_hours() {
+        assert_eq!(
+            format_web_cache_source("火山方舟 (Turbo 现有登录静默同步)", 3_600_000),
+            "火山方舟 (Turbo 现有登录静默同步)"
+        );
+        assert_eq!(
+            format_web_cache_source("火山方舟 (Turbo 现有登录静默同步)", 9 * 86_400_000 + 5000),
+            "火山方舟 (Turbo 现有登录静默同步) · 缓存于 9天前"
+        );
     }
 }
