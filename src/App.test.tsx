@@ -241,4 +241,74 @@ describe("QuotaTray Whitelist App Picker, Web Agents & Credits-Only Rules", () =
     expect(screen.getByText("缓存")).toBeTruthy();
     expect(screen.getByText("剩余 70%")).toBeTruthy();
   });
+
+  it("renders Smart Advisor switch recommendation, real-time burn velocity, sparkline, Smart Focus +N fold, and 1-click MCP host connect", () => {
+    const { container } = render(<App />);
+    // 2A Smart Advisor banner surfaces switching recommendation when Claude 5h pool is burning hot at 84%
+    expect(screen.getByRole("status").textContent).toMatch(/建议重任务切换至/);
+    // Real-time burn velocity badge (-25%/h) and inline SVG sparkline render on the active pool
+    expect(screen.getByText("-25%/h")).toBeTruthy();
+    expect(container.querySelector("svg.q-sparkline polyline")).toBeTruthy();
+
+    // Dismissing the tip hides the 2A banner cleanly (0 clutter)
+    fireEvent.click(screen.getByLabelText("忽略此条建议"));
+    expect(screen.queryByRole("status")).toBeNull();
+
+    // 4A 1-Click MCP Host Registration inside Settings
+    fireEvent.click(screen.getByLabelText("设置"));
+    expect(screen.getByText(/AI 智能体额度自感知/)).toBeTruthy();
+    const connectBtns = screen.getAllByText("一键接入");
+    expect(connectBtns.length).toBe(3);
+    fireEvent.click(connectBtns[0]);
+    expect(screen.getByText("已接入 ✓")).toBeTruthy();
+
+    // 3A Smart Focus mode on MiniCapsule folds healthy idle apps into +N and expands on mouse hover
+    const now = Date.now();
+    const focusSnaps: ProviderSnapshot[] = [
+      {
+        id: "antigravity",
+        name: "Antigravity",
+        category: "ide",
+        plan: null,
+        source: "",
+        status: { kind: "ok" },
+        fetchedAt: now,
+        windows: [{ id: "5h", label: "5h", usedPercent: 85, resetsAt: null, windowSeconds: 18000, detail: null, burnRatePerHour: 18 }],
+      },
+      {
+        id: "chatgpt-web",
+        name: "ChatGPT",
+        category: "web",
+        plan: null,
+        source: "",
+        status: { kind: "ok" },
+        fetchedAt: now,
+        windows: [{ id: "wk", label: "wk", usedPercent: 5, resetsAt: null, windowSeconds: 604800, detail: null }],
+      },
+      {
+        id: "grok-web",
+        name: "Grok",
+        category: "web",
+        plan: null,
+        source: "",
+        status: { kind: "ok" },
+        fetchedAt: now,
+        windows: [{ id: "wk", label: "wk", usedPercent: 0, resetsAt: null, windowSeconds: 604800, detail: null }],
+      },
+    ];
+    const focusCfg: Config = {
+      ...DEFAULT_CONFIG,
+      capsuleSmartFocus: true,
+      enabledApps: ["antigravity", "chatgpt-web", "grok-web"],
+    };
+    const { container: dockC } = render(<MiniCapsule snaps={focusSnaps} config={focusCfg} inTauri={false} />);
+    expect(dockC.querySelectorAll("button.dock-slot").length).toBe(1);
+    expect(dockC.querySelector(".dock-folded-badge")?.textContent).toBe("+2");
+    expect(dockC.querySelector(".dock-burn-dot")).toBeTruthy();
+
+    // Hovering over the dock strip smoothly expands all 3 apps!
+    fireEvent.mouseEnter(dockC.querySelector(".dock-strip")!);
+    expect(dockC.querySelectorAll("button.dock-slot").length).toBe(3);
+    expect(dockC.querySelector(".dock-folded-badge")).toBeNull();
+  });
 });

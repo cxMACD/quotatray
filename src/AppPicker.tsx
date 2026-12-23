@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Config, ProviderSnapshot } from "./types";
 import { BrandIcon } from "./BrandIcon";
@@ -38,6 +39,7 @@ export function AppPicker({
   snaps,
   demo,
   onToggleApp,
+  onApplyScannedApps,
   onOpenSettings,
   onDone,
 }: {
@@ -45,12 +47,39 @@ export function AppPicker({
   snaps: ProviderSnapshot[];
   demo: boolean;
   onToggleApp: (id: string) => void;
+  onApplyScannedApps?: (ids: string[]) => void;
   onOpenSettings: () => void;
   onDone: () => void;
 }) {
   const lang = resolveLang(config.lang);
   const isEn = lang === "en";
   const enabledSet = new Set(config.enabledApps ?? ["antigravity"]);
+  const [scanning, setScanning] = useState(false);
+  const [scanMsg, setScanMsg] = useState<string | null>(null);
+
+  const runSmartScan = async () => {
+    setScanning(true);
+    setScanMsg(null);
+    try {
+      const detected = demo
+        ? ["antigravity", "chatgpt-web", "grok-web", "claude", "qoder"]
+        : await invoke<string[]>("scan_local_ai_environment");
+      const merged = Array.from(new Set([...(config.enabledApps ?? []), ...detected]));
+      onApplyScannedApps?.(merged);
+      if (!demo) {
+        invoke("sync_turbo_silent", { providerId: null }).catch(() => {});
+      }
+      setScanMsg(
+        isEn
+          ? `✓ Auto-detected & enabled ${detected.length} active local AI tools`
+          : `✓ 已智能识别并勾选本机 ${detected.length} 款已安装 / 已登录的 AI 工具`,
+      );
+    } catch (e) {
+      setScanMsg(String(e));
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const cycleApps = APP_CATALOG.filter((a) => a.group === "cycle");
   const creditApps = APP_CATALOG.filter((a) => a.group === "credits");
@@ -75,9 +104,24 @@ export function AppPicker({
     <div className="drawer">
       <div className="drawer-scroll">
         <div className="picker-banner">
-          {isEn
-            ? "Whitelist Mode: Check the apps you want to monitor. Only checked apps appear in the panel & dock bar (unchecked apps leave 0 empty space)."
-            : "白名单自选模式：点选你要监控的应用，主面板与顶部标签栏就只显示哪几个（取消勾选即彻底移除，绝不留空）。"}
+          <div>
+            {isEn
+              ? "Whitelist Mode: Check the apps you want to monitor. Only checked apps appear in the panel & dock bar (unchecked apps leave 0 empty space)."
+              : "白名单自选模式：点选你要监控的应用，主面板与顶部标签栏就只显示哪几个（取消勾选即彻底移除，绝不留空）。"}
+          </div>
+          <div className="picker-smart-row">
+            <button
+              type="button"
+              className="btn-primary compact-btn"
+              onClick={runSmartScan}
+              disabled={scanning}
+            >
+              {scanning
+                ? (isEn ? "Scanning Local Environment…" : "正在扫描本机环境…")
+                : (isEn ? "✨ Smart Auto-Detect Local AI Apps" : "✨ 一键智能扫描本机已装 / 已登录应用")}
+            </button>
+            {scanMsg && <span className="scan-result-note">{scanMsg}</span>}
+          </div>
         </div>
 
         <section className="s-group">

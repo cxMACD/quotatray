@@ -14,6 +14,15 @@ pub struct QuotaWindow {
     pub window_seconds: Option<i64>,
     /// Concise secondary text, e.g. "剩余 195 / 300", "¥86.40", "18ms · 12 模型".
     pub detail: Option<String>,
+    /// Real-time short-term consumption slope in `%/hour` computed from local telemetry ring buffer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burn_rate_per_hour: Option<f64>,
+    /// Estimated milliseconds until 100% exhaustion at `burn_rate_per_hour`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eta_exhaust_ms: Option<i64>,
+    /// Recent usage percentage history points (`0.0..=100.0`) for rendering an inline trend sparkline.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sparkline: Vec<f64>,
 }
 
 impl QuotaWindow {
@@ -25,6 +34,9 @@ impl QuotaWindow {
             resets_at: None,
             window_seconds: None,
             detail: None,
+            burn_rate_per_hour: None,
+            eta_exhaust_ms: None,
+            sparkline: Vec::new(),
         }
     }
 
@@ -52,6 +64,9 @@ impl QuotaWindow {
             resets_at: None,
             window_seconds: None,
             detail: Some(detail.into()),
+            burn_rate_per_hour: None,
+            eta_exhaust_ms: None,
+            sparkline: Vec::new(),
         }
     }
 

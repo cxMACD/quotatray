@@ -206,6 +206,54 @@ impl AlertTracker {
                     }
                 }
             }
+
+            // Use-It-Or-Lose-It Harvest Alert: once per daily/weekly/monthly reset cycle when <6h left and >=40% quota unused.
+            for w in &s.windows {
+                let (Some(pct), Some(resets_at)) = (w.used_percent, w.resets_at) else {
+                    continue;
+                };
+                if w.window_seconds.unwrap_or(0) < 86_400 {
+                    continue;
+                }
+                let rem_ms = resets_at - now;
+                if rem_ms > 0 && rem_ms <= 6 * 3_600_000 && pct <= 60.0 {
+                    let cycle_bucket = resets_at / 3_600_000;
+                    let h_key = format!("harvest:{}/{}@{cycle_bucket}", s.id, w.id);
+                    let entry = self.entries.entry(h_key).or_default();
+                    if entry.level == 0 {
+                        entry.level = 1;
+                        entry.last_fired_ms = now;
+                        dirty = true;
+                        let rem_pct = (100.0 - pct).max(0.0);
+                        let hrs = (rem_ms as f64 / 3_600_000.0).max(0.1);
+                        let dur = if hrs >= 1.0 {
+                            if is_en {
+                                format!("{:.1}h", hrs)
+                            } else {
+                                format!("{:.1} 小时", hrs)
+                            }
+                        } else {
+                            let mins = (rem_ms / 60_000).max(1);
+                            if is_en {
+                                format!("{mins}m")
+                            } else {
+                                format!("{mins} 分钟")
+                            }
+                        };
+                        if is_en {
+                            out.push(Alert {
+                                title: format!("Unused Quota Resetting Soon: {}", s.name),
+                                body: format!("{} resets in {dur} with {rem_pct:.0}% still unused", w.label),
+                            });
+                        } else {
+                            out.push(Alert {
+                                title: format!("临期富余额度提醒：{}", s.name),
+                                body: format!("{} 将在 {dur}后重置，仍余 {rem_pct:.0}% 额度可用", w.label),
+                            });
+                        }
+                    }
+                }
+            }
         }
 
         if dirty {

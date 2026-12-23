@@ -19,6 +19,50 @@ function formatPct(val: number): string {
   return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
 }
 
+function MiniSparkline({
+  points,
+  isRemaining,
+  lv,
+}: {
+  points: number[];
+  isRemaining: boolean;
+  lv: "ok" | "warn" | "critical" | "none";
+}) {
+  if (points.length < 3) return null;
+  const w = 38;
+  const h = 11;
+  const vals = points.map((p) => (isRemaining ? Math.max(0, 100 - p) : Math.min(100, p)));
+  const minV = Math.min(...vals);
+  const maxV = Math.max(...vals);
+  const span = Math.max(4, maxV - minV);
+  const coords = vals
+    .map((v, idx) => {
+      const x = (idx / (vals.length - 1)) * (w - 2) + 1;
+      const y = h - 1.5 - ((v - minV) / span) * (h - 3);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+
+  return (
+    <svg
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      className={`q-sparkline ${lv}`}
+      aria-hidden="true"
+    >
+      <polyline
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={coords}
+      />
+    </svg>
+  );
+}
+
 function WindowRow({
   w,
   now,
@@ -38,11 +82,18 @@ function WindowRow({
   const lv = level(w.usedPercent, warn, critical);
   const elapsed = computeElapsedPercent(w.resetsAt, w.windowSeconds, now);
   const pace = projectPace(w.usedPercent, w.resetsAt, w.windowSeconds, now);
-  const showDepletionWarn =
-    pace.kind === "runsOut" &&
+  const liveBurnEtaMs =
+    w.etaExhaustMs != null && w.etaExhaustMs > 0 && w.etaExhaustMs <= 6 * 3600_000
+      ? w.etaExhaustMs
+      : null;
+  const forecastMs =
+    liveBurnEtaMs ??
+    (pace.kind === "runsOut" &&
     w.usedPercent != null &&
     w.usedPercent < 100 &&
-    (elapsed == null || w.usedPercent > elapsed + 10);
+    (elapsed == null || w.usedPercent > elapsed + 10)
+      ? pace.inMs
+      : null);
 
   const isRemaining = displayMode === "remaining";
   const shownPct =
@@ -67,6 +118,21 @@ function WindowRow({
       <div className="q-row-top">
         <div className="q-label-group">
           <span className="q-label">{localizedLabel}</span>
+          {w.burnRatePerHour != null && w.burnRatePerHour >= 0.4 && (
+            <span
+              className={`q-burn-pill ${lv}`}
+              title={
+                lang === "en"
+                  ? `Real-time burn velocity: ${w.burnRatePerHour.toFixed(1)}%/hour`
+                  : `实时消耗速率：每小时消耗 ${w.burnRatePerHour.toFixed(1)}%`
+              }
+            >
+              -{w.burnRatePerHour >= 10 ? Math.round(w.burnRatePerHour) : w.burnRatePerHour.toFixed(1)}%/h
+            </span>
+          )}
+          {w.sparkline && w.sparkline.length >= 3 && (
+            <MiniSparkline points={w.sparkline} isRemaining={isRemaining} lv={lv} />
+          )}
           {w.usedPercent != null && localizedDetail && (
             <span className="q-subdetail">· {localizedDetail}</span>
           )}
@@ -110,9 +176,9 @@ function WindowRow({
         </div>
       )}
 
-      {showDepletionWarn && pace.kind === "runsOut" && (
+      {forecastMs != null && (
         <div className="q-forecast">
-          {t.depletionForecast(formatDuration(pace.inMs, lang))}
+          {t.depletionForecast(formatDuration(forecastMs, lang))}
         </div>
       )}
     </div>
@@ -192,7 +258,11 @@ export function ProviderCard({
               className="card-mini-act"
               onClick={runSilentTurboSync}
               disabled={syncingSilent}
-              title={isEn ? "Silently refresh from Turbo Browser" : "后台静默从 Turbo 现有凭证刷新（不开新网页）"}
+              title={
+                isEn
+                  ? "Silently refresh from your freshest logged-in browser (Turbo / ego / Edge / Chrome)"
+                  : "后台静默从最新登录的浏览器（Turbo / ego / Edge / Chrome）刷新，不开新网页"
+              }
             >
               {syncingSilent ? "…" : "↻"}
             </button>

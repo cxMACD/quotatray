@@ -15,6 +15,8 @@ interface DockSlot {
   showBar: boolean;
   barPct: number;
   lv: "ok" | "warn" | "critical" | "none" | "muted";
+  isBurning: boolean;
+  isAttention: boolean;
 }
 
 function compactCreditsBadge(detail: string, fallback: string): string {
@@ -85,6 +87,8 @@ function buildSlots(
         showBar: false,
         barPct: 0,
         lv: "muted",
+        isBurning: false,
+        isAttention: false,
       });
       if (slots.length >= 12) break;
       continue;
@@ -100,6 +104,8 @@ function buildSlots(
         showBar: false,
         barPct: 0,
         lv: "muted",
+        isBurning: false,
+        isAttention: false,
       });
     } else if (s.status.kind === "error") {
       slots.push({
@@ -110,6 +116,8 @@ function buildSlots(
         showBar: false,
         barPct: 0,
         lv: "critical",
+        isBurning: false,
+        isAttention: true,
       });
     } else if (s.windows.length === 0) {
       slots.push({
@@ -120,8 +128,11 @@ function buildSlots(
         showBar: false,
         barPct: 0,
         lv: "muted",
+        isBurning: false,
+        isAttention: false,
       });
     } else {
+      const isBurning = s.windows.some((w) => (w.burnRatePerHour ?? 0) >= 0.4);
       const rep = representativeUsedPercent(s.windows);
       if (rep != null) {
         const tightestUsed = rep.usedPercent;
@@ -131,6 +142,7 @@ function buildSlots(
             ? Math.max(0, Math.round(100 - tightestUsed))
             : Math.min(100, Math.round(tightestUsed));
         const poolSub = localizeBackendText(rep.label, lang);
+        const isAttention = isBurning || tightestUsed >= 70 || lv === "warn" || lv === "critical";
         slots.push({
           id: s.id,
           rawName: s.name,
@@ -139,6 +151,8 @@ function buildSlots(
           showBar: true,
           barPct: shown,
           lv,
+          isBurning,
+          isAttention,
         });
       } else {
         const firstDetail = s.windows[0]?.detail ?? "";
@@ -151,6 +165,8 @@ function buildSlots(
           showBar: false,
           barPct: 0,
           lv: "none",
+          isBurning: false,
+          isAttention: false,
         });
       }
     }
@@ -213,6 +229,25 @@ export function MiniCapsule({
 
   const isVertical = config.capsuleOrientation === "vertical";
   const isMinimized = Boolean(config.capsuleMinimized);
+  const isSmartFocus = Boolean(config.capsuleSmartFocus);
+
+  const { visibleSlots, foldedCount } = useMemo(() => {
+    if (!isSmartFocus || slots.length <= 1) {
+      return { visibleSlots: slots, foldedCount: 0 };
+    }
+    const ordered = [...slots].sort((a, b) => Number(b.isBurning) - Number(a.isBurning));
+    if (hovered) {
+      return { visibleSlots: ordered, foldedCount: 0 };
+    }
+    const attention = ordered.filter((s) => s.isAttention);
+    if (attention.length === 0) {
+      return { visibleSlots: [ordered[0]], foldedCount: ordered.length - 1 };
+    }
+    return {
+      visibleSlots: attention,
+      foldedCount: Math.max(0, ordered.length - attention.length),
+    };
+  }, [slots, isSmartFocus, hovered]);
 
   const miniSummary = useMemo(() => {
     if (slots.length === 0) {
@@ -252,7 +287,7 @@ export function MiniCapsule({
     syncWindowToIntrinsicBounds(true);
     const raf = requestAnimationFrame(() => syncWindowToIntrinsicBounds(false));
     return () => cancelAnimationFrame(raf);
-  }, [inTauri, isVertical, isMinimized, slots.length, lang, config.displayMode]);
+  }, [inTauri, isVertical, isMinimized, isSmartFocus, visibleSlots.length, foldedCount, lang, config.displayMode]);
 
   useEffect(() => {
     if (!inTauri || !stripRef.current || typeof ResizeObserver === "undefined") return;
@@ -391,6 +426,14 @@ export function MiniCapsule({
     }
   };
 
+  const toggleSmartFocus = () => {
+    const next: Config = { ...config, capsuleSmartFocus: !isSmartFocus };
+    onUpdateConfig?.(next);
+    if (inTauri) {
+      invoke("save_config", { cfg: next }).catch(() => {});
+    }
+  };
+
   const toggleCapsuleMinimize = () => {
     const next: Config = { ...config, capsuleMinimized: !isMinimized };
     setHovered(false);
@@ -481,13 +524,13 @@ export function MiniCapsule({
         </svg>
       </div>
 
-      {slots.length > 0 && (
+      {visibleSlots.length > 0 && (
         <div className="dock-slots">
-          {slots.map((slot) => (
+          {visibleSlots.map((slot) => (
             <button
               type="button"
               key={slot.id}
-              className="dock-slot"
+              className={`dock-slot ${slot.isBurning ? "burning" : ""}`}
               onClick={openPopover}
               onContextMenu={(e) => hideSlotFromBar(e, slot.id)}
               title={
@@ -496,7 +539,10 @@ export function MiniCapsule({
                   : `${slot.name} (${slot.badgeText})`
               }
             >
-              <BrandIcon id={slot.id} name={slot.rawName} size={26} />
+              <div className="dock-icon-wrap">
+                <BrandIcon id={slot.id} name={slot.rawName} size={26} />
+                {slot.isBurning && <span className="dock-burn-dot" aria-hidden="true" />}
+              </div>
               <span className={`dock-pct ${slot.lv}`}>{slot.badgeText}</span>
               {slot.showBar && (
                 <div className="dock-bar">
@@ -508,6 +554,18 @@ export function MiniCapsule({
               )}
             </button>
           ))}
+          {foldedCount > 0 && (
+            <span
+              className="dock-folded-badge"
+              title={
+                lang === "en"
+                  ? `${foldedCount} idle full apps auto-folded (hover to expand)`
+                  : `已智能折叠 ${foldedCount} 个满额闲置应用（鼠标移入自动展开）`
+              }
+            >
+              +{foldedCount}
+            </span>
+          )}
         </div>
       )}
 
@@ -542,6 +600,23 @@ export function MiniCapsule({
               stroke="currentColor"
               strokeWidth="1.4"
               strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          className={`dock-btn ${isSmartFocus ? "active" : ""}`}
+          onClick={toggleSmartFocus}
+          title={isSmartFocus ? t.dockSmartFocusOnTip : t.dockSmartFocusOffTip}
+          aria-label={t.dockSmartFocusAria}
+        >
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+            <path
+              d="M8 2L9.4 6.6L14 8L9.4 9.4L8 14L6.6 9.4L2 8L6.6 6.6L8 2Z"
+              stroke="currentColor"
+              strokeWidth="1.35"
               strokeLinejoin="round"
             />
           </svg>

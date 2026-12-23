@@ -13,6 +13,8 @@ pub struct Config {
     /// "remaining" (battery-style remaining %) or "used"
     pub display_mode: String,
     pub poll_minutes: u64,
+    /// Dynamically accelerate polling during active quota burn (60s) and back off when idle.
+    pub adaptive_poll: bool,
     pub warn_percent: f64,
     pub critical_percent: f64,
     /// Keep popover open when focus leaves the window.
@@ -23,6 +25,8 @@ pub struct Config {
     pub show_capsule: bool,
     /// Collapse the desktop dock strip into a compact mini-pill badge without hiding it completely.
     pub capsule_minimized: bool,
+    /// Smart Focus mode on the dock strip: expand only actively burning or <30% remaining apps, collapsing idle full apps into `+N` (expands on hover).
+    pub capsule_smart_focus: bool,
     /// "horizontal" | "vertical"
     pub capsule_orientation: String,
     /// Fade dock capsule to ghost opacity on mouse hover so it never blocks coding.
@@ -62,12 +66,14 @@ impl Default for Config {
             lang: "zh".into(),
             display_mode: "remaining".into(),
             poll_minutes: 3,
+            adaptive_poll: true,
             warn_percent: 80.0,
             critical_percent: 95.0,
             pinned: false,
             launch_at_login: true,
             show_capsule: true,
             capsule_minimized: false,
+            capsule_smart_focus: false,
             capsule_orientation: "horizontal".into(),
             capsule_ghost: true,
             capsule_x: None,

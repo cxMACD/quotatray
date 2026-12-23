@@ -1,10 +1,13 @@
+mod advisor;
 mod alerts;
 mod app_icons;
 mod cache;
 mod config;
 mod dpapi;
+mod mcp;
 mod model;
 mod providers;
+mod telemetry;
 mod tray;
 mod turbo_browser;
 mod updater;
@@ -35,6 +38,7 @@ struct AppState {
     snaps: Mutex<Vec<ProviderSnapshot>>,
     cache: Mutex<cache::StabilityCache>,
     alerts: Mutex<alerts::AlertTracker>,
+    telemetry: Mutex<telemetry::TelemetryStore>,
     wake: Notify,
     local_wake: Arc<Notify>,
     refreshing: Mutex<()>,
@@ -274,6 +278,34 @@ async fn open_turbo_extension_dir() -> Result<String, String> {
         .map_err(|e| format!("打开 Turbo 扩展目录异常: {e}"))?
 }
 
+#[tauri::command]
+async fn get_advisor_tips(state: State<'_, Arc<AppState>>) -> Result<Vec<advisor::AdvisorTip>, String> {
+    let snaps = state.snaps.lock().await.clone();
+    let warn = config::load().map(|c| c.warn_percent).unwrap_or(80.0);
+    Ok(advisor::evaluate_tips(&snaps, warn, model::now_ms()))
+}
+
+#[tauri::command]
+async fn scan_local_ai_environment() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(turbo_browser::scan_local_ai_environment)
+        .await
+        .map_err(|e| format!("智能扫描本机 AI 环境异常: {e}"))
+}
+
+#[tauri::command]
+async fn get_mcp_hosts_status() -> Result<Vec<mcp::McpHostStatus>, String> {
+    tauri::async_runtime::spawn_blocking(mcp::list_mcp_hosts)
+        .await
+        .map_err(|e| format!("读取 MCP 宿主状态异常: {e}"))
+}
+
+#[tauri::command]
+async fn register_mcp_host(host_id: String) -> Result<Vec<mcp::McpHostStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || mcp::register_mcp_host(&host_id))
+        .await
+        .map_err(|e| format!("注册 MCP 宿主任务异常: {e}"))?
+}
+
 async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
     let _guard = state.refreshing.lock().await;
     let (cfg, cfg_err) = match config::load() {
@@ -285,6 +317,11 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
         let mut cache_guard = state.cache.lock().await;
         providers::fetch_all(&state.ctx, &cfg, &mut cache_guard, force_manual).await
     };
+    state
+        .telemetry
+        .lock()
+        .await
+        .record_and_enrich(&mut snaps, model::now_ms());
 
     if let Some(message) = cfg_err {
         snaps.insert(
@@ -324,11 +361,13 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
     }
 
     update_tray(app, &snaps, cfg.warn_percent, cfg.critical_percent, is_en);
+    let tips = advisor::evaluate_tips(&snaps, cfg.warn_percent, model::now_ms());
     state
         .last_refresh_ms
         .store(model::now_ms(), Ordering::Relaxed);
     *state.snaps.lock().await = snaps.clone();
     let _ = app.emit("quota-updated", &snaps);
+    let _ = app.emit("advisor-updated", &tips);
 
     // Automatically & silently pull any stale/missing web provider quotas from existing Turbo Browser
     // cookies in the background (`0` windows opened on user's screen!).
@@ -376,10 +415,15 @@ async fn refresh_local(app: &AppHandle, state: &Arc<AppState>) {
     let _guard = state.refreshing.lock().await;
     let cfg = config::load().unwrap_or_default();
     let prev = state.snaps.lock().await.clone();
-    let snaps = {
+    let mut snaps = {
         let mut cache_guard = state.cache.lock().await;
         providers::fetch_local_fast(&state.ctx, &cfg, &mut cache_guard, &prev).await
     };
+    state
+        .telemetry
+        .lock()
+        .await
+        .record_and_enrich(&mut snaps, model::now_ms());
     let is_en = cfg.is_en();
     let fired = state.alerts.lock().await.evaluate_localized(
         &snaps,
@@ -396,8 +440,10 @@ async fn refresh_local(app: &AppHandle, state: &Arc<AppState>) {
             .show();
     }
     update_tray(app, &snaps, cfg.warn_percent, cfg.critical_percent, is_en);
+    let tips = advisor::evaluate_tips(&snaps, cfg.warn_percent, model::now_ms());
     *state.snaps.lock().await = snaps.clone();
     let _ = app.emit("quota-updated", &snaps);
+    let _ = app.emit("advisor-updated", &tips);
 }
 
 fn update_tray(
@@ -851,9 +897,10 @@ pub fn run() {
             args.iter().any(|a| a == "--json"),
             args.iter().any(|a| a == "--fast"),
         )),
+        Some("mcp") => std::process::exit(mcp::run_stdio_server()),
         Some("statusline") => std::process::exit(providers::claude::ingest_statusline_stdin()),
         Some("--help" | "-h") => {
-            println!("QuotaTray v{}\n用法:\n  quotatray                        启动托盘监控器\n  quotatray status [--fast] [--json] 终端输出额度 (--fast 零网络毫秒直出)\n  quotatray statusline             接收 Claude Code statusLine stdin JSON", env!("CARGO_PKG_VERSION"));
+            println!("QuotaTray v{}\n用法:\n  quotatray                        启动托盘监控器\n  quotatray status [--fast] [--json] 终端输出额度 (--fast 零网络毫秒直出)\n  quotatray mcp                    启动本地只读 MCP Server (stdio JSON-RPC 2.0)\n  quotatray statusline             接收 Claude Code statusLine stdin JSON", env!("CARGO_PKG_VERSION"));
             std::process::exit(0);
         }
         _ => {}
@@ -878,6 +925,7 @@ pub fn run() {
         snaps: Mutex::new(initial_snaps),
         cache: Mutex::new(disk_cache),
         alerts: Mutex::new(alerts::AlertTracker::load_from_disk()),
+        telemetry: Mutex::new(telemetry::TelemetryStore::load_from_disk()),
         wake: Notify::new(),
         local_wake: Arc::new(Notify::new()),
         refreshing: Mutex::new(()),
@@ -924,7 +972,11 @@ pub fn run() {
             install_update,
             open_web_login,
             sync_turbo_silent,
-            open_turbo_extension_dir
+            open_turbo_extension_dir,
+            get_advisor_tips,
+            scan_local_ai_environment,
+            get_mcp_hosts_status,
+            register_mcp_host
         ])
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
@@ -1001,15 +1053,24 @@ pub fn run() {
                 }
             });
 
-            // Background network poll loop
+            // Background network poll loop with Adaptive Variable-Frequency Governor
             let handle = app.handle().clone();
             let st = state.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
                     refresh(&handle, &st, false).await;
-                    let minutes = config::load().map(|c| c.poll_minutes).unwrap_or(3);
+                    let (minutes, adaptive) = config::load()
+                        .map(|c| (c.poll_minutes, c.adaptive_poll))
+                        .unwrap_or((3, true));
+                    let last_burn = st.telemetry.lock().await.last_burn_ms;
+                    let sleep_secs = advisor::recommended_poll_secs(
+                        minutes,
+                        adaptive,
+                        last_burn,
+                        model::now_ms(),
+                    );
                     tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(minutes * 60)) => {}
+                        _ = tokio::time::sleep(Duration::from_secs(sleep_secs)) => {}
                         _ = st.wake.notified() => {}
                     }
                 }

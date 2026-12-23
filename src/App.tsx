@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { CapsuleOrientation, Config, DisplayMode, LangId, ProviderSnapshot, ThemeId, UpdateInfo } from "./types";
+import type {
+  AdvisorTip,
+  CapsuleOrientation,
+  Config,
+  DisplayMode,
+  LangId,
+  ProviderSnapshot,
+  ThemeId,
+  UpdateInfo,
+} from "./types";
+import { representativeUsedPercent } from "./pace";
 import { ProviderCard } from "./ProviderCard";
 import { DEFAULT_CONFIG, Settings } from "./Settings";
 import { AppPicker } from "./AppPicker";
@@ -50,6 +60,88 @@ function sortSnapshots(list: ProviderSnapshot[]): ProviderSnapshot[] {
   return [...list].sort((a, b) => rank(a) - rank(b));
 }
 
+function deriveLocalAdvisorTips(
+  snaps: ProviderSnapshot[],
+  warnPercent: number,
+  now: number,
+): AdvisorTip[] {
+  const tips: AdvisorTip[] = [];
+  let bestAlt: { snap: ProviderSnapshot; used: number } | null = null;
+  for (const s of snaps) {
+    if (s.status.kind !== "ok" || s.stale || s.source.includes("缓存于")) continue;
+    const rep = representativeUsedPercent(s.windows);
+    if (rep && rep.usedPercent <= 50) {
+      if (!bestAlt || rep.usedPercent < bestAlt.used) {
+        bestAlt = { snap: s, used: rep.usedPercent };
+      }
+    }
+  }
+
+  let hottest: { snap: ProviderSnapshot; label: string; used: number; etaMs: number | null } | null = null;
+  for (const s of snaps) {
+    if (s.status.kind !== "ok") continue;
+    for (const w of s.windows) {
+      if (w.usedPercent == null) continue;
+      const fastEta = w.etaExhaustMs != null && w.etaExhaustMs > 0 && w.etaExhaustMs <= 3600_000 ? w.etaExhaustMs : null;
+      if (fastEta != null || w.usedPercent >= warnPercent) {
+        const score = w.usedPercent + (fastEta != null ? 25 : 0);
+        const prevScore = hottest ? hottest.used + (hottest.etaMs != null ? 25 : 0) : -1;
+        if (score > prevScore) {
+          hottest = { snap: s, label: w.label, used: w.usedPercent, etaMs: fastEta };
+        }
+      }
+    }
+  }
+
+  if (hottest) {
+    const hotRem = Math.max(0, Math.round(100 - hottest.used));
+    const hotShort = hottest.snap.name.split(" (")[0];
+    const mins = hottest.etaMs != null ? Math.max(1, Math.round(hottest.etaMs / 60_000)) : null;
+    const etaZh = mins != null ? `（按当前速率约 ${mins} 分钟耗尽）` : "";
+    const etaEn = mins != null ? ` (~${mins}m left at current burn)` : "";
+    const severity = hottest.used >= 95 || (mins != null && mins <= 25) ? "critical" : "warn";
+
+    if (bestAlt && bestAlt.snap.id !== hottest.snap.id) {
+      const altRem = Math.max(0, Math.round(100 - bestAlt.used));
+      const altShort = bestAlt.snap.name.split(" (")[0];
+      tips.push({
+        kind: "switch",
+        severity,
+        signature: `switch:${hottest.snap.id}:${hottest.label}->${bestAlt.snap.id}`,
+        messageZh: `${hotShort} · ${hottest.label} 仅余 ${hotRem}%${etaZh}，建议重任务切换至 ${altShort}（余 ${altRem}%）`,
+        messageEn: `${hotShort} (${hottest.label}) at ${hotRem}% left${etaEn} — switch heavy tasks to ${altShort} (${altRem}% left)`,
+        targetProviderId: bestAlt.snap.id,
+      });
+    }
+  }
+
+  if (tips.length === 0) {
+    for (const s of snaps) {
+      if (s.status.kind !== "ok" || s.stale) continue;
+      for (const w of s.windows) {
+        if (w.usedPercent == null || w.resetsAt == null || (w.windowSeconds ?? 0) < 86_400) continue;
+        const remMs = w.resetsAt - now;
+        if (remMs > 0 && remMs <= 6 * 3600_000 && w.usedPercent <= 60) {
+          const remPct = Math.max(0, Math.round(100 - w.usedPercent));
+          const hrs = Math.max(1, Math.round(remMs / 3600_000));
+          tips.push({
+            kind: "harvest",
+            severity: "info",
+            signature: `harvest:${s.id}:${w.id}`,
+            messageZh: `${s.name.split(" (")[0]}（${w.label}）将在约 ${hrs} 小时后重置，仍余 ${remPct}% 额度可用`,
+            messageEn: `${s.name.split(" (")[0]} (${w.label}) resets in ~${hrs}h with ${remPct}% unused`,
+            targetProviderId: s.id,
+          });
+          break;
+        }
+      }
+      if (tips.length > 0) break;
+    }
+  }
+
+  return tips;
+}
+
 export default function App() {
   const [snaps, setSnaps] = useState<ProviderSnapshot[]>(demo ? demoSnapshots() : []);
   const [loading, setLoading] = useState(!demo);
@@ -69,6 +161,8 @@ export default function App() {
   });
   const [now, setNow] = useState(Date.now());
   const [availableUpdate, setAvailableUpdate] = useState<string | null>(null);
+  const [backendTips, setBackendTips] = useState<AdvisorTip[]>([]);
+  const [dismissedTipSig, setDismissedTipSig] = useState<string | null>(null);
 
   const lang = resolveLang(config.lang);
   const isEn = lang === "en";
@@ -140,10 +234,17 @@ export default function App() {
       })
       .catch(() => {});
 
+    invoke<AdvisorTip[]>("get_advisor_tips")
+      .then(setBackendTips)
+      .catch(() => {});
+
     const unQuota = listen<ProviderSnapshot[]>("quota-updated", (e) => {
       setSnaps(e.payload);
       setLoading(false);
       setNow(Date.now());
+    });
+    const unAdv = listen<AdvisorTip[]>("advisor-updated", (e) => {
+      setBackendTips(e.payload);
     });
     const unCfg = listen<Config>("config-updated", (e) => {
       setConfig({
@@ -167,6 +268,7 @@ export default function App() {
     return () => {
       clearTimeout(updTimer);
       unQuota.then((f) => f());
+      unAdv.then((f) => f());
       unCfg.then((f) => f());
     };
   }, []);
@@ -284,6 +386,14 @@ export default function App() {
     [sorted],
   );
   const lastFetched = snaps.reduce((m, s) => Math.max(m, s.fetchedAt), 0);
+
+  const activeTip = useMemo(() => {
+    const candidates =
+      !demo && backendTips.length > 0
+        ? backendTips
+        : deriveLocalAdvisorTips(visibleCards, config.warnPercent, now);
+    return candidates.find((tip) => tip.signature !== dismissedTipSig) ?? null;
+  }, [demo, backendTips, visibleCards, config.warnPercent, now, dismissedTipSig]);
 
   if (isCapsuleView) {
     return (
@@ -448,6 +558,13 @@ export default function App() {
           snaps={sorted}
           demo={demo}
           onToggleApp={toggleWhitelistApp}
+          onApplyScannedApps={(ids) => {
+            persistConfig({
+              ...config,
+              enabledApps: ids,
+              disabled: config.disabled.filter((d) => !ids.includes(d)),
+            });
+          }}
           onOpenSettings={() => setViewMode("settings")}
           onDone={() => setViewMode("list")}
         />
@@ -473,6 +590,24 @@ export default function App() {
         />
       ) : (
         <>
+          {activeTip && (
+            <div className={`advisor-banner ${activeTip.severity}`} role="status">
+              <span className="advisor-dot" aria-hidden="true" />
+              <span className="advisor-text">
+                {isEn ? activeTip.messageEn : activeTip.messageZh}
+              </span>
+              <button
+                type="button"
+                className="advisor-dismiss"
+                onClick={() => setDismissedTipSig(activeTip.signature)}
+                title={isEn ? "Dismiss tip" : "忽略此条建议"}
+                aria-label={isEn ? "Dismiss tip" : "忽略此条建议"}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           <main className="cards-scroll">
             {loading && visibleCards.length === 0 && (
               <div className="empty-state">{t.syncingEmpty}</div>

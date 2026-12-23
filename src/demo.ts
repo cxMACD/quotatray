@@ -26,7 +26,17 @@ export function demoSnapshots(): ProviderSnapshot[] {
       windows: [
         { id: "Gemini:5h", label: "5h (Gemini)", usedPercent: 28, resetsAt: now + 3.6 * H, windowSeconds: 18000, detail: "42.8M ($14.12)" },
         { id: "Gemini:weekly", label: "周限 (Gemini)", usedPercent: 46, resetsAt: now + 3.2 * 24 * H, windowSeconds: 604800, detail: null },
-        { id: "Claude:5h", label: "5h (Claude & GPT)", usedPercent: 84, resetsAt: now + 1.8 * H, windowSeconds: 18000, detail: "18.4M ($11.90)" },
+        {
+          id: "Claude:5h",
+          label: "5h (Claude & GPT)",
+          usedPercent: 84,
+          resetsAt: now + 1.8 * H,
+          windowSeconds: 18000,
+          detail: "18.4M ($11.90)",
+          burnRatePerHour: 24.5,
+          etaExhaustMs: 39 * 60_000,
+          sparkline: [52, 60, 68, 76, 84],
+        },
         { id: "Claude:weekly", label: "周限 (Claude & GPT)", usedPercent: 61, resetsAt: now + 5.1 * 24 * H, windowSeconds: 604800, detail: null },
       ],
     },

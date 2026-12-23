@@ -104,6 +104,209 @@ pub fn find_turbo_executable() -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
+struct BrowserProfileCandidate {
+    label: &'static str,
+    exe: PathBuf,
+    user_data: PathBuf,
+    mtime: std::time::SystemTime,
+}
+
+#[cfg(windows)]
+fn cookie_domain_needle_for(provider_id: &str) -> Option<&'static [u8]> {
+    match provider_id {
+        "chatgpt-web" => Some(b"chatgpt.com"),
+        "grok-web" => Some(b"grok.com"),
+        "muse-web" => Some(b"muse.ai"),
+        "aliyun-coding" => Some(b"aliyun.com"),
+        "volcengine-coding" => Some(b"volcengine.com"),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn read_file_shared_windows(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004)
+        .open(path)
+        .ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// Discovers all installed Chromium-based browsers (`Turbo`, `ego-browser`, `Chrome`, `Edge`)
+/// and orders their profiles by `Default\Network\Cookies` freshness (most recently active first!).
+#[cfg(windows)]
+fn discover_chromium_profiles() -> Vec<BrowserProfileCandidate> {
+    let mut list: Vec<BrowserProfileCandidate> = Vec::new();
+    let mut push_if_valid = |label: &'static str, exe: PathBuf, user_data: PathBuf| {
+        if !exe.is_file() || !user_data.join("Local State").is_file() {
+            return;
+        }
+        let ck = user_data.join("Default").join("Network").join("Cookies");
+        let Ok(meta) = std::fs::metadata(&ck) else {
+            return;
+        };
+        if !meta.is_file() {
+            return;
+        }
+        let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        list.push(BrowserProfileCandidate {
+            label,
+            exe,
+            user_data,
+            mtime,
+        });
+    };
+
+    if let Some(turbo_exe) = find_turbo_executable() {
+        if let Some(main_ud) = default_turbo_user_data_dir() {
+            push_if_valid("Turbo", turbo_exe.clone(), main_ud);
+        }
+        push_if_valid("Turbo", turbo_exe, turbo_sync_profile_dir());
+    }
+
+    if let Some(local) = dirs::data_local_dir() {
+        // ego-browser (ego lite)
+        let ego_exe = local.join("Citro Labs").join("ego").join("Application").join("ego.exe");
+        let ego_ud = local.join("Citro Labs").join("ego").join("User Data");
+        push_if_valid("ego", ego_exe, ego_ud);
+
+        // Google Chrome
+        let chrome_ud = local.join("Google").join("Chrome").join("User Data");
+        for c_exe in [
+            PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
+            local.join("Google").join("Chrome").join("Application").join("chrome.exe"),
+        ] {
+            if c_exe.is_file() {
+                push_if_valid("Chrome", c_exe, chrome_ud);
+                break;
+            }
+        }
+
+        // Microsoft Edge
+        let edge_ud = local.join("Microsoft").join("Edge").join("User Data");
+        for e_exe in [
+            PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+            PathBuf::from(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+            local.join("Microsoft").join("Edge").join("Application").join("msedge.exe"),
+        ] {
+            if e_exe.is_file() {
+                push_if_valid("Edge", e_exe, edge_ud);
+                break;
+            }
+        }
+    }
+
+    // Newest active cookie store first so whichever browser the user logged into most recently wins!
+    list.sort_by_key(|a| std::cmp::Reverse(a.mtime));
+    list
+}
+
+/// Read-only (<30ms) smart scan of all AI IDEs, CLIs, and logged-in web Coding Plan cookies on this machine.
+pub fn scan_local_ai_environment() -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut add = |id: &str| {
+        if !found.iter().any(|x| x == id) {
+            found.push(id.to_string());
+        }
+    };
+
+    if let Some(home) = dirs::home_dir() {
+        if !crate::providers::antigravity::candidate_snapshot_paths(&home).is_empty()
+            || home.join(".gemini").join("antigravity").exists()
+        {
+            add("antigravity");
+        }
+        if home.join(".claude").exists() || home.join(".claude.json").exists() {
+            add("claude");
+        }
+        if home.join(".codex").exists() {
+            add("codex");
+        }
+        if home.join(".gemini").join("oauth_creds.json").exists()
+            || home.join(".gemini").join("settings.json").exists()
+        {
+            add("gemini");
+        }
+        if home.join(".kimi").exists() {
+            add("kimi-code");
+        }
+        if home.join(".qoder-cn").exists() || home.join(".qoder").exists() {
+            add("qoder");
+        }
+        if home.join(".zcode").exists() {
+            add("zcode");
+        }
+        if home.join(".cursor").exists() {
+            add("cursor");
+        }
+    }
+
+    if let Some(cfg_dir) = dirs::config_dir() {
+        if cfg_dir.join("Cursor").exists() {
+            add("cursor");
+        }
+        if cfg_dir.join("Trae CN").exists() || cfg_dir.join("Trae").exists() {
+            add("trae");
+        }
+        if cfg_dir.join("WorkBuddy").exists() || cfg_dir.join("CodeBuddy").exists() {
+            add("codebuddy");
+        }
+        if cfg_dir.join("GitHub CLI").join("hosts.yml").exists() {
+            add("copilot");
+        }
+    }
+
+    if let Some(local) = dirs::data_local_dir()
+        && local.join("github-copilot").exists()
+    {
+        add("copilot");
+    }
+
+    #[cfg(windows)]
+    if Path::new(r"E:\workbuddy").exists() {
+        add("codebuddy");
+    }
+
+    for k in web_agents::load_all_stored().keys() {
+        add(k);
+    }
+
+    #[cfg(windows)]
+    {
+        let web_ids = [
+            "chatgpt-web",
+            "grok-web",
+            "muse-web",
+            "aliyun-coding",
+            "volcengine-coding",
+        ];
+        for prof in discover_chromium_profiles() {
+            let ck_path = prof.user_data.join("Default").join("Network").join("Cookies");
+            if let Some(bytes) = read_file_shared_windows(&ck_path) {
+                for wid in web_ids {
+                    if let Some(needle) = cookie_domain_needle_for(wid)
+                        && bytes.windows(needle.len()).any(|w| w == needle)
+                    {
+                        add(wid);
+                    }
+                }
+            }
+        }
+    }
+
+    if found.is_empty() {
+        found.push("antigravity".to_string());
+    }
+    found
+}
+
+#[cfg(windows)]
 fn default_turbo_user_data_dir() -> Option<PathBuf> {
     let p = dirs::data_local_dir()?.join("Turbo").join("User Data");
     p.join("Local State").is_file().then_some(p)
@@ -419,23 +622,9 @@ pub async fn sync_headless_from_existing_turbo(
         }
         let _guard = ResetGuard;
 
-        let turbo_exe = find_turbo_executable()
-            .ok_or_else(|| "未检测到本机安装的 Turbo 浏览器 (turbo.exe)".to_string())?;
-
-        // Build list of candidate profiles: main `%LOCALAPPDATA%\Turbo\User Data` first, plus
-        // `turbo-sync-profile` if the user ever logged into a session-cookie site (like Aliyun) there.
-        let mut source_profiles = Vec::new();
-        if let Some(main_ud) = default_turbo_user_data_dir() {
-            source_profiles.push(main_ud);
-        }
-        let sync_prof = turbo_sync_profile_dir();
-        if sync_prof.join("Local State").is_file()
-            && sync_prof.join("Default").join("Network").join("Cookies").is_file()
-        {
-            source_profiles.push(sync_prof);
-        }
-        if source_profiles.is_empty() {
-            return Err("未找到 Turbo 浏览器用户配置目录".into());
+        let candidates = discover_chromium_profiles();
+        if candidates.is_empty() {
+            return Err("未找到本机可用的 Chromium 浏览器用户凭证目录 (Turbo / ego / Edge / Chrome)".into());
         }
 
         let mut total_synced = 0usize;
@@ -446,15 +635,15 @@ pub async fn sync_headless_from_existing_turbo(
             .build()
             .unwrap_or_else(|_| http.clone());
 
-        for (prof_idx, src_ud) in source_profiles.into_iter().enumerate() {
+        for (prof_idx, cand) in candidates.into_iter().enumerate() {
             if remaining_targets.is_empty() {
                 break;
             }
             let mirror_dir = std::env::temp_dir().join(format!(
-                "qt-turbo-headless-{}-{prof_idx}",
+                "qt-browser-headless-{}-{prof_idx}",
                 std::process::id()
             ));
-            let src_ud_clone = src_ud.clone();
+            let src_ud_clone = cand.user_data.clone();
             let mirror_clone = mirror_dir.clone();
             let snap_res = tauri::async_runtime::spawn_blocking(move || {
                 snapshot_turbo_cookies_to_mirror(&src_ud_clone, &mirror_clone)
@@ -467,13 +656,34 @@ pub async fn sync_headless_from_existing_turbo(
                 continue;
             }
 
+            // Pre-filter `remaining_targets` against plaintext `host_key` domains inside the mirrored `Cookies`
+            // SQLite file (<2ms), skipping headless browser startup completely if this browser has 0 matching logins!
+            let mirrored_ck = mirror_dir.join("Default").join("Network").join("Cookies");
+            let profile_targets: Vec<String> = if let Ok(ck_bytes) = std::fs::read(&mirrored_ck) {
+                remaining_targets
+                    .iter()
+                    .filter(|pid| {
+                        cookie_domain_needle_for(pid)
+                            .is_none_or(|needle| ck_bytes.windows(needle.len()).any(|w| w == needle))
+                    })
+                    .cloned()
+                    .collect()
+            } else {
+                remaining_targets.clone()
+            };
+
+            if profile_targets.is_empty() {
+                let _ = std::fs::remove_dir_all(&mirror_dir);
+                continue;
+            }
+
             // Pick a free ephemeral localhost port for headless CDP
             let cdp_port = std::net::TcpListener::bind("127.0.0.1:0")
                 .and_then(|l| l.local_addr())
                 .map(|a| a.port())
                 .unwrap_or(19328);
 
-            let child_opt = Command::new(&turbo_exe)
+            let child_opt = Command::new(&cand.exe)
                 .arg("--headless=new")
                 .arg("--disable-gpu")
                 .arg("--no-first-run")
@@ -509,7 +719,7 @@ pub async fn sync_headless_from_existing_turbo(
 
             if ready {
                 let mut opened: Vec<(String, String)> = Vec::new();
-                for pid in &remaining_targets {
+                for pid in &profile_targets {
                     if let Some((_, url)) = web_agents::headless_probe_url_for(pid)
                         && let Ok(resp) = loopback_http
                             .put(format!("http://127.0.0.1:{cdp_port}/json/new?{url}"))
@@ -547,12 +757,16 @@ pub async fn sync_headless_from_existing_turbo(
                         let expr = cdp_probe_expression_for(&pid);
                         if let Some(raw_json_str) = cdp_eval_expression(ws_url, expr).await
                             && let Ok(val) = serde_json::from_str::<Value>(&raw_json_str)
-                            && let Some(entry) =
+                            && let Some(mut entry) =
                                 web_agents::parse_incoming_web_payload(&pid, &val, now_ms())
-                            && web_agents::save_stored_entry(&pid, entry).is_ok()
                         {
-                            total_synced += 1;
-                            synced_here.push(pid);
+                            if cand.label != "Turbo" {
+                                entry.source = entry.source.replace("Turbo ", &format!("{} ", cand.label));
+                            }
+                            if web_agents::save_stored_entry(&pid, entry).is_ok() {
+                                total_synced += 1;
+                                synced_here.push(pid);
+                            }
                         }
                     }
                     remaining_targets.retain(|id| !synced_here.contains(id));

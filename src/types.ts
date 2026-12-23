@@ -5,6 +5,9 @@ export interface QuotaWindow {
   resetsAt: number | null;
   windowSeconds: number | null;
   detail: string | null;
+  burnRatePerHour?: number | null;
+  etaExhaustMs?: number | null;
+  sparkline?: number[];
 }
 
 export type ProviderStatus =
@@ -62,12 +65,14 @@ export interface Config {
   lang: LangId;
   displayMode: DisplayMode;
   pollMinutes: number;
+  adaptivePoll?: boolean;
   warnPercent: number;
   criticalPercent: number;
   pinned: boolean;
   launchAtLogin?: boolean;
   showCapsule: boolean;
   capsuleMinimized?: boolean;
+  capsuleSmartFocus?: boolean;
   capsuleOrientation: CapsuleOrientation;
   capsuleGhost: boolean;
   capsuleX?: number | null;
@@ -96,4 +101,21 @@ export interface UpdateInfo {
   assetUrl: string | null;
   sha256Url: string | null;
   securityVault: string;
+}
+
+export interface AdvisorTip {
+  kind: "switch" | "harvest" | "stale" | string;
+  severity: "critical" | "warn" | "info" | string;
+  signature: string;
+  messageZh: string;
+  messageEn: string;
+  targetProviderId?: string | null;
+}
+
+export interface McpHostStatus {
+  id: string;
+  name: string;
+  configPath: string;
+  detected: boolean;
+  registered: boolean;
 }

@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { AccountType, Config, CustomAccount, LangId, ProviderSnapshot, ThemeId, UpdateInfo } from "./types";
+import type {
+  AccountType,
+  Config,
+  CustomAccount,
+  LangId,
+  McpHostStatus,
+  ProviderSnapshot,
+  ThemeId,
+  UpdateInfo,
+} from "./types";
 import { localizeBackendText, resolveLang, themeLabel } from "./i18n";
 import { BrandIcon } from "./BrandIcon";
 
@@ -10,12 +19,14 @@ export const DEFAULT_CONFIG: Config = {
   lang: "zh",
   displayMode: "remaining",
   pollMinutes: 3,
+  adaptivePoll: true,
   warnPercent: 80,
   criticalPercent: 95,
   pinned: false,
   launchAtLogin: true,
   showCapsule: true,
   capsuleMinimized: false,
+  capsuleSmartFocus: false,
   capsuleOrientation: "horizontal",
   capsuleGhost: true,
   hotkey: "Alt+Q",
@@ -113,6 +124,17 @@ export function Settings({
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
+  const [mcpHosts, setMcpHosts] = useState<McpHostStatus[]>(
+    demo
+      ? [
+          { id: "antigravity", name: "Antigravity", configPath: "~/.gemini/config/mcp_config.json", detected: true, registered: false },
+          { id: "claude", name: "Claude Code", configPath: "~/.claude.json", detected: true, registered: false },
+          { id: "cursor", name: "Cursor", configPath: "~/.cursor/mcp.json", detected: true, registered: false },
+        ]
+      : [],
+  );
+  const [mcpBusy, setMcpBusy] = useState<string | null>(null);
+  const [mcpMsg, setMcpMsg] = useState<string | null>(null);
 
   const lang = resolveLang(cfg.lang);
   const isEn = lang === "en";
@@ -120,7 +142,35 @@ export function Settings({
   useEffect(() => {
     if (demo) return;
     invoke<boolean>("get_autostart").then(setAutostart).catch(() => {});
+    invoke<McpHostStatus[]>("get_mcp_hosts_status").then(setMcpHosts).catch(() => {});
   }, [demo]);
+
+  const handleRegisterMcp = async (hostId: string) => {
+    setMcpBusy(hostId);
+    setMcpMsg(null);
+    setError(null);
+    if (demo) {
+      setMcpHosts((prev) =>
+        prev.map((h) => (hostId === "all" || h.id === hostId ? { ...h, registered: true } : h)),
+      );
+      setMcpMsg(isEn ? "✓ Connected QuotaTray MCP Server" : "✓ 已一键写入 QuotaTray MCP 配置");
+      setMcpBusy(null);
+      return;
+    }
+    try {
+      const updated = await invoke<McpHostStatus[]>("register_mcp_host", { hostId });
+      setMcpHosts(updated);
+      setMcpMsg(
+        isEn
+          ? "✓ Registered QuotaTray MCP Server (restart host IDE/CLI to take effect)"
+          : "✓ 已写入 QuotaTray 本地 MCP 服务（重启对应 AI 工具即可生效）",
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setMcpBusy(null);
+    }
+  };
 
   const updateAccount = (idx: number, patch: Partial<CustomAccount>) => {
     setCfg({
@@ -444,6 +494,18 @@ export function Settings({
             />
             <span>{isEn ? "Coding ghost dodge (auto-fade on hover)" : "编码防挡幽灵避让（鼠标移入自动半透明）"}</span>
           </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.capsuleSmartFocus)}
+              onChange={(e) => setCfg({ ...cfg, capsuleSmartFocus: e.target.checked })}
+            />
+            <span>
+              {isEn
+                ? "Smart Focus (show active burn & <30% apps; fold idle full apps into +N)"
+                : "智能聚焦模式（仅展开正在消耗或余量 <30% 应用，满额闲置折叠为 +N，移入展开）"}
+            </span>
+          </label>
           <div className="mode-row">
             <span>{isEn ? "Orientation" : "排列方向"}</span>
             <div className="seg-pair">
@@ -737,6 +799,18 @@ export function Settings({
               />
             </label>
           </div>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={cfg.adaptivePoll ?? true}
+              onChange={(e) => setCfg({ ...cfg, adaptivePoll: e.target.checked })}
+            />
+            <span>
+              {isEn
+                ? "Adaptive frequency governor (60s fast tracking during active burn, idle backoff)"
+                : "智能自适应变频轮询（活跃掉血时 60s 加密追踪，长期闲置自动降频省电）"}
+            </span>
+          </label>
           <label className="hotkey-row">
             <span>{isEn ? "Global Hotkey" : "呼出热键"}</span>
             <input
@@ -745,6 +819,56 @@ export function Settings({
               onChange={(e) => setCfg({ ...cfg, hotkey: e.target.value })}
             />
           </label>
+        </section>
+
+        <section className="s-group">
+          <div className="s-title">
+            {isEn ? "Agent Quota Self-Awareness (Local MCP Server)" : "AI 智能体额度自感知 (内置 MCP Server)"}
+          </div>
+          <div className="mcp-desc">
+            {isEn
+              ? "Exposes read-only local quota & burn-rate tools (quotatray mcp) so Antigravity, Claude Code, and Cursor can check remaining budgets before running heavy tasks."
+              : "开启后向本地 AI 编程工具提供只读额度与燃烧速率查询（quotatray.exe mcp），让智能体在快耗尽前自动收敛开销、避免跑到一半断流。"}
+          </div>
+          <div className="mcp-host-list">
+            {mcpHosts.map((h) => (
+              <div key={h.id} className="mcp-host-row">
+                <div className="mcp-host-meta">
+                  <strong>{h.name}</strong>
+                  <span title={h.configPath}>
+                    {h.registered
+                      ? (isEn ? "Connected" : "已接入 ✓")
+                      : h.detected
+                        ? (isEn ? "Detected on PC" : "已检测到本机环境")
+                        : (isEn ? "Not installed" : "未检出目录")}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={h.registered ? "btn-secondary compact-btn" : "btn-primary compact-btn"}
+                  disabled={mcpBusy !== null}
+                  onClick={() => handleRegisterMcp(h.id)}
+                >
+                  {mcpBusy === h.id
+                    ? "…"
+                    : h.registered
+                      ? (isEn ? "Update Path" : "刷新路径")
+                      : (isEn ? "1-Click Connect" : "一键接入")}
+                </button>
+              </div>
+            ))}
+          </div>
+          {mcpHosts.some((h) => h.detected && !h.registered) && (
+            <button
+              type="button"
+              className="btn-secondary compact-btn full-width"
+              disabled={mcpBusy !== null}
+              onClick={() => handleRegisterMcp("all")}
+            >
+              {isEn ? "Connect All Detected AI Tools" : "一键接入全部已检测到的 AI 工具"}
+            </button>
+          )}
+          {mcpMsg && <div className="update-ok">{mcpMsg}</div>}
         </section>
 
         <section className="s-group">
