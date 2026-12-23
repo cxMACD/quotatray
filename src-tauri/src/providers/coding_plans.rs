@@ -193,7 +193,12 @@ pub fn parse_minimax(body: &Value, now: i64) -> Fetched {
 // ==================== 3. Kimi Code (Moonshot Coding Plan) ====================
 
 pub fn local_kimi_code_token(ctx: &Ctx) -> Option<String> {
-    let p = ctx.home.join(".kimi").join("credentials").join("kimi-code.json");
+    let host_p = ctx.home.join(".kimi").join("credentials").join("kimi-code.json");
+    let p = if host_p.is_file() {
+        host_p
+    } else {
+        crate::wsl::find_first_file_in_wsl(".kimi/credentials/kimi-code.json")?.1
+    };
     let v = read_json(&p).ok()?;
     v["access_token"]
         .as_str()

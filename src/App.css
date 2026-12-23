@@ -1586,3 +1586,136 @@ select {
   flex: 1;
   min-width: 0;
 }
+
+/* ==================== v1.4 Arc Ring Gauges, Upstream Incident Pill & Project Burn X-Ray ==================== */
+.dock-slot.ring-slot {
+  min-width: 34px;
+  padding: 2px;
+}
+
+.dock-ring-gauge {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+}
+
+.dock-ring-svg {
+  display: block;
+}
+
+.dock-ring-track {
+  stroke: var(--track);
+}
+
+.dock-ring-arc {
+  stroke: var(--bar);
+  transition: stroke-dashoffset 320ms cubic-bezier(0.22, 1, 0.36, 1), stroke 200ms ease;
+}
+.dock-ring-arc.warn {
+  stroke: var(--bar-warn);
+}
+.dock-ring-arc.critical {
+  stroke: var(--bar-critical);
+}
+.dock-ring-arc.muted {
+  stroke: var(--text-muted);
+  opacity: 0.45;
+}
+
+.dock-ring-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.q-incident-pill {
+  font-size: 10px;
+  font-weight: 650;
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--bar-warn);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.q-incident-pill.critical {
+  background: rgba(239, 68, 68, 0.18);
+  color: var(--bar-critical);
+  border-color: rgba(239, 68, 68, 0.42);
+}
+
+.proj-burn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.proj-burn-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.proj-burn-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.proj-burn-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.proj-burn-title strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proj-rank {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--bar);
+  font-variant-numeric: tabular-nums;
+}
+
+.proj-tool-tag {
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--card-subtle);
+  border-radius: 4px;
+  padding: 0.5px 5px;
+  white-space: nowrap;
+}
+
+.proj-burn-stats {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.proj-cache-badge {
+  font-size: 10px;
+  color: var(--text-secondary);
+  background: var(--card-subtle);
+  padding: 0.5px 5px;
+  border-radius: 999px;
+}
+
+.proj-saved-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.14);
+  padding: 0.5px 5px;
+  border-radius: 999px;
+}

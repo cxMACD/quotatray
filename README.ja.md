@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 [![Platform: Windows & macOS](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0078d4.svg)](#インストールとダウンロード)
-[![Release: v1.3.0](https://img.shields.io/badge/Release-v1.3.0-10b981.svg)](CHANGELOG.md)
+[![Release: v1.4.0](https://img.shields.io/badge/Release-v1.4.0-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 [![バグ報告](https://img.shields.io/badge/Bug%20Feedback-342175320%40qq.com-ec4899.svg)](mailto:342175320@qq.com)
 
@@ -57,11 +57,11 @@
 
 | パッケージ | 対応 OS / アーキテクチャ | 用途 |
 |---|---|---|
-| `QuotaTray_1.3.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 標準インストーラー版（NSIS・推奨） |
-| `QuotaTray_1.3.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | インストール不要のポータブル単一 `.exe` 版 |
-| `QuotaTray_1.3.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 法人・エンタープライズ展開向け MSI 版 |
-| `QuotaTray_1.3.0_aarch64.dmg` | macOS Apple Silicon (M1–M4) | macOS メニューバー＆ドックバー版（Apple Silicon） |
-| `QuotaTray_1.3.0_x64.dmg` | macOS Intel (`x86_64`) | macOS メニューバー版（Intel Mac） |
+| `QuotaTray_1.4.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 標準インストーラー版（NSIS・推奨） |
+| `QuotaTray_1.4.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | インストール不要のポータブル単一 `.exe` 版 |
+| `QuotaTray_1.4.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 法人・エンタープライズ展開向け MSI 版 |
+| `QuotaTray_1.4.0_aarch64.dmg` | macOS Apple Silicon (M1–M4) | macOS メニューバー＆ドックバー版（Apple Silicon） |
+| `QuotaTray_1.4.0_x64.dmg` | macOS Intel (`x86_64`) | macOS メニューバー版（Intel Mac） |
 
 > 起動後はいつでも **`Alt+Q`** ショートカットですりガラス調パネルを呼び出し・収納できます。
 

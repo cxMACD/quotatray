@@ -371,4 +371,69 @@ describe("QuotaTray Whitelist App Picker, Web Agents & Credits-Only Rules", () =
     expect(screen.getByText("限流")).toBeTruthy();
     expect(screen.getByText("过期")).toBeTruthy();
   });
+
+  it("renders v1.4 Project Burn Leaderboard, Upstream Incident Pill, IDE Statusbar Installer & 360° Arc Ring Capsule", () => {
+    const { container } = render(<App />);
+
+    // 13A Project Burn Leaderboard & Prompt Cache savings inside LedgerView
+    fireEvent.click(screen.getByText("复盘"));
+    expect(screen.getByText(/项目级烧额度排行榜 & Prompt 缓存省钱透视/)).toBeTruthy();
+    expect(screen.getByText("quotatray")).toBeTruthy();
+    expect(screen.getByText("starrift-lone")).toBeTruthy();
+    expect(screen.getByText(/缓存命中率 92.6%/)).toBeTruthy();
+    fireEvent.click(screen.getByText("返回额度列表"));
+
+    // 15A 1-Click IDE Bottom Status Bar Companion inside Settings
+    fireEvent.click(screen.getByLabelText("设置"));
+    expect(screen.getByText(/编辑器底部状态栏直投/)).toBeTruthy();
+    const installBtns = screen.getAllByText("一键装入状态栏");
+    expect(installBtns.length).toBeGreaterThan(0);
+    fireEvent.click(installBtns[0]);
+    expect(screen.getByText("状态栏伴侣已装入 ✓")).toBeTruthy();
+
+    // 14A Official Upstream Incident pill on ProviderCard
+    const snap: ProviderSnapshot = {
+      id: "claude",
+      name: "Claude Code",
+      category: "cli",
+      plan: "Max",
+      source: "oauth",
+      status: { kind: "ok" },
+      fetchedAt: Date.now(),
+      windows: [{ id: "5h", label: "5h", usedPercent: 45, resetsAt: null, windowSeconds: 18000, detail: null }],
+    };
+    render(
+      <ProviderCard
+        snap={snap}
+        now={Date.now()}
+        warn={80}
+        critical={95}
+        displayMode="remaining"
+        incident={{ indicator: "major", description: "Elevated API errors", statusUrl: "https://status.anthropic.com" }}
+      />,
+    );
+    expect(screen.getByText("⚠ 官方异常")).toBeTruthy();
+
+    // 16A Minimalist 360° Arc Ring Gauge Mode on MiniCapsule
+    let ringCfg: Config = { ...DEFAULT_CONFIG, capsuleStyle: "rings", enabledApps: ["claude"] };
+    const { container: ringC, rerender } = render(
+      <MiniCapsule
+        snaps={[snap]}
+        config={ringCfg}
+        inTauri={false}
+        onUpdateConfig={(next) => {
+          ringCfg = next;
+        }}
+      />,
+    );
+    expect(ringC.querySelectorAll(".dock-ring-gauge").length).toBe(1);
+    expect(ringC.querySelectorAll("circle.dock-ring-arc").length).toBe(1);
+
+    // Clicking the Arc Ring toggle button switches back to Numeric Bars cleanly
+    fireEvent.click(ringC.querySelector('[aria-label="切换极简圆环表盘"]')!);
+    expect(ringCfg.capsuleStyle).toBe("bars");
+    rerender(<MiniCapsule snaps={[snap]} config={ringCfg} inTauri={false} />);
+    expect(ringC.querySelectorAll(".dock-ring-gauge").length).toBe(0);
+    expect(container).toBeTruthy();
+  });
 });

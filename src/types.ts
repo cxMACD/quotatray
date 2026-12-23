@@ -67,6 +67,7 @@ export type ThemeId =
 
 export type DisplayMode = "remaining" | "used";
 export type CapsuleOrientation = "horizontal" | "vertical";
+export type CapsuleStyle = "bars" | "rings";
 export type LangId = "zh" | "en" | "system";
 
 export interface Config {
@@ -86,6 +87,7 @@ export interface Config {
   capsuleClickThrough?: boolean;
   capsuleAutoHideFullscreen?: boolean;
   capsuleOrientation: CapsuleOrientation;
+  capsuleStyle?: CapsuleStyle;
   capsuleGhost: boolean;
   capsuleX?: number | null;
   capsuleY?: number | null;
@@ -162,4 +164,45 @@ export interface LedgerReport {
   totalThrottles7d: number;
   totalMonthlyCnyEquiv: number;
   entries: ProviderLedgerEntry[];
+}
+
+export interface UpstreamIncident {
+  indicator: "minor" | "major" | "critical" | string;
+  description: string;
+  statusUrl: string;
+}
+
+export interface WslHome {
+  distro: string;
+  user: string;
+  homePath: string;
+  detectedTools: string[];
+}
+
+export interface ProjectBurnEntry {
+  projectName: string;
+  tool: string;
+  totalTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  cacheHitPct: number;
+  savedUsd: number;
+  sharePct: number;
+  sessionsCount: number;
+}
+
+export interface ProjectAnalyticsReport {
+  totalTokens7d: number;
+  totalCachedTokens7d: number;
+  overallCacheHitPct: number;
+  totalSavedUsd7d: number;
+  topProjects: ProjectBurnEntry[];
+}
+
+export interface IdeStatusbarTarget {
+  id: string;
+  name: string;
+  extDir: string;
+  detected: boolean;
+  installed: boolean;
 }

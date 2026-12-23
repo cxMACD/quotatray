@@ -292,6 +292,12 @@ pub fn scan_local_ai_environment() -> Vec<String> {
         add(k);
     }
 
+    for wsl_home in crate::wsl::discover_wsl_homes() {
+        for tool in wsl_home.detected_tools {
+            add(&tool);
+        }
+    }
+
     #[cfg(windows)]
     {
         let web_ids = [
@@ -1160,7 +1166,10 @@ pub async fn read_full_http_request(stream: &mut TcpStream) -> Option<(String, S
     Some((head, body))
 }
 
-pub fn start_loopback_bridge(local_wake: Arc<Notify>) {
+pub fn start_loopback_bridge(
+    local_wake: Arc<Notify>,
+    statusbar_json: Arc<std::sync::RwLock<String>>,
+) {
     let _ = ensure_turbo_extension();
     tauri::async_runtime::spawn(async move {
         let Ok(listener) = TcpListener::bind(("127.0.0.1", BRIDGE_PORT)).await else {
@@ -1172,6 +1181,7 @@ pub fn start_loopback_bridge(local_wake: Arc<Notify>) {
                 continue;
             };
             let wake = local_wake.clone();
+            let sb_state = statusbar_json.clone();
             tauri::async_runtime::spawn(async move {
                 let Ok(Some((head, body_part))) =
                     tokio::time::timeout(Duration::from_secs(4), read_full_http_request(&mut stream))
@@ -1182,7 +1192,21 @@ pub fn start_loopback_bridge(local_wake: Arc<Notify>) {
                 let first_line = head.lines().next().unwrap_or("");
 
                 if first_line.starts_with("OPTIONS ") {
-                    let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    return;
+                }
+
+                if first_line.starts_with("GET /api/statusbar") || first_line.starts_with("GET /api/status") {
+                    let payload = sb_state
+                        .read()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| r#"{"text":"QuotaTray","level":"ok"}"#.into());
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        payload.len(),
+                        payload
+                    );
                     let _ = stream.write_all(resp.as_bytes()).await;
                     return;
                 }

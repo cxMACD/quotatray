@@ -4,8 +4,11 @@ mod app_icons;
 mod cache;
 mod config;
 mod dpapi;
+mod ide_bridge;
+mod incidents;
 mod mcp;
 mod model;
+mod project_analytics;
 mod providers;
 mod telemetry;
 mod tray;
@@ -13,6 +16,7 @@ mod turbo_browser;
 mod updater;
 mod webhook;
 mod win_desktop;
+mod wsl;
 
 use model::{ProviderSnapshot, ProviderStatus};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -41,6 +45,8 @@ struct AppState {
     cache: Mutex<cache::StabilityCache>,
     alerts: Mutex<alerts::AlertTracker>,
     telemetry: Mutex<telemetry::TelemetryStore>,
+    incidents: incidents::IncidentRadar,
+    statusbar_json: Arc<std::sync::RwLock<String>>,
     wake: Notify,
     local_wake: Arc<Notify>,
     refreshing: Mutex<()>,
@@ -284,6 +290,55 @@ async fn set_capsule_click_through(
 }
 
 #[tauri::command]
+async fn get_project_analytics(
+    state: State<'_, Arc<AppState>>,
+) -> Result<project_analytics::ProjectAnalyticsReport, String> {
+    let home = state.ctx.home.clone();
+    tauri::async_runtime::spawn_blocking(move || project_analytics::analyze_local_projects(&home))
+        .await
+        .map_err(|e| format!("分析本地项目消耗任务异常: {e}"))
+}
+
+#[tauri::command]
+async fn get_upstream_incidents(
+    state: State<'_, Arc<AppState>>,
+) -> Result<std::collections::HashMap<String, incidents::UpstreamIncident>, String> {
+    let enabled = config::load().map(|c| c.enabled_apps).unwrap_or_default();
+    Ok(state
+        .incidents
+        .check_active_incidents(&state.ctx.http, &enabled)
+        .await)
+}
+
+#[tauri::command]
+async fn get_wsl_environments() -> Result<Vec<wsl::WslHome>, String> {
+    tauri::async_runtime::spawn_blocking(wsl::discover_wsl_homes)
+        .await
+        .map_err(|e| format!("扫描 WSL2 子系统异常: {e}"))
+}
+
+#[tauri::command]
+async fn get_ide_statusbar_targets() -> Result<Vec<ide_bridge::IdeStatusbarTarget>, String> {
+    tauri::async_runtime::spawn_blocking(ide_bridge::list_ide_targets)
+        .await
+        .map_err(|e| format!("读取编辑器扩展目录异常: {e}"))
+}
+
+#[tauri::command]
+async fn install_ide_statusbar(
+    target_id: String,
+) -> Result<Vec<ide_bridge::IdeStatusbarTarget>, String> {
+    tauri::async_runtime::spawn_blocking(move || ide_bridge::install_ide_statusbar(&target_id))
+        .await
+        .map_err(|e| format!("安装编辑器状态栏伴侣异常: {e}"))?
+}
+
+#[tauri::command]
+fn get_powershell_prompt_snippet() -> String {
+    ide_bridge::powershell_prompt_snippet()
+}
+
+#[tauri::command]
 async fn get_local_app_icons() -> std::collections::HashMap<String, String> {
     tauri::async_runtime::spawn_blocking(app_icons::get_cached_icons)
         .await
@@ -450,6 +505,15 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
     }
 
     update_tray(app, &snaps, cfg.warn_percent, cfg.critical_percent, is_en);
+    if let Ok(mut g) = state.statusbar_json.write() {
+        let (_, sb_json) = ide_bridge::build_statusbar_payload(
+            &snaps,
+            cfg.display_mode != "used",
+            cfg.warn_percent,
+            cfg.critical_percent,
+        );
+        *g = sb_json;
+    }
     let tips = advisor::evaluate_tips(&snaps, cfg.warn_percent, model::now_ms());
     state
         .last_refresh_ms
@@ -457,6 +521,20 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
     *state.snaps.lock().await = snaps.clone();
     let _ = app.emit("quota-updated", &snaps);
     let _ = app.emit("advisor-updated", &tips);
+
+    // Non-blocking 5m-cached Upstream Official Service Status Radar (`14A`)
+    {
+        let inc_app = app.clone();
+        let inc_st = state.clone();
+        let inc_enabled = cfg.enabled_apps.clone();
+        tauri::async_runtime::spawn(async move {
+            let active_inc = inc_st
+                .incidents
+                .check_active_incidents(&inc_st.ctx.http, &inc_enabled)
+                .await;
+            let _ = inc_app.emit("incidents-updated", &active_inc);
+        });
+    }
 
     // Automatically & silently pull any stale/missing web provider quotas from existing Turbo Browser
     // cookies in the background (`0` windows opened on user's screen!).
@@ -547,6 +625,15 @@ async fn refresh_local(app: &AppHandle, state: &Arc<AppState>) {
         }
     }
     update_tray(app, &snaps, cfg.warn_percent, cfg.critical_percent, is_en);
+    if let Ok(mut g) = state.statusbar_json.write() {
+        let (_, sb_json) = ide_bridge::build_statusbar_payload(
+            &snaps,
+            cfg.display_mode != "used",
+            cfg.warn_percent,
+            cfg.critical_percent,
+        );
+        *g = sb_json;
+    }
     let tips = advisor::evaluate_tips(&snaps, cfg.warn_percent, model::now_ms());
     *state.snaps.lock().await = snaps.clone();
     let _ = app.emit("quota-updated", &snaps);
@@ -994,7 +1081,7 @@ async fn watch_local_quota_files(home: std::path::PathBuf, wake: Arc<AppState>) 
     }
 }
 
-fn cli_status(json: bool, fast_local: bool) -> i32 {
+fn cli_status(json: bool, fast_local: bool, prompt_mode: bool) -> i32 {
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     let cfg = match config::load() {
         Ok(c) => c,
@@ -1005,7 +1092,7 @@ fn cli_status(json: bool, fast_local: bool) -> i32 {
     };
     let mut cache = cache::StabilityCache::load_from_disk();
     let ctx = providers::Ctx::new();
-    let snaps = if fast_local {
+    let snaps = if fast_local || prompt_mode {
         rt.block_on(providers::fetch_local_fast(&ctx, &cfg, &mut cache, &[]))
     } else {
         rt.block_on(async {
@@ -1036,6 +1123,16 @@ fn cli_status(json: bool, fast_local: bool) -> i32 {
             providers::fetch_all(&ctx, &cfg, &mut cache, true).await
         })
     };
+    if prompt_mode {
+        let (bar_text, _) = ide_bridge::build_statusbar_payload(
+            &snaps,
+            cfg.display_mode != "used",
+            cfg.warn_percent,
+            cfg.critical_percent,
+        );
+        println!("{bar_text}");
+        return 0;
+    }
     if json {
         println!(
             "{}",
@@ -1079,11 +1176,16 @@ pub fn run() {
         Some("status") => std::process::exit(cli_status(
             args.iter().any(|a| a == "--json"),
             args.iter().any(|a| a == "--fast"),
+            args.iter().any(|a| a == "--prompt"),
         )),
         Some("mcp") => std::process::exit(mcp::run_stdio_server()),
         Some("statusline") => std::process::exit(providers::claude::ingest_statusline_stdin()),
+        Some("--version" | "-V") => {
+            println!("QuotaTray v{}", env!("CARGO_PKG_VERSION"));
+            std::process::exit(0);
+        }
         Some("--help" | "-h") => {
-            println!("QuotaTray v{}\n用法:\n  quotatray                        启动托盘监控器\n  quotatray status [--fast] [--json] 终端输出额度 (--fast 零网络毫秒直出)\n  quotatray mcp                    启动本地只读 MCP Server (stdio JSON-RPC 2.0)\n  quotatray statusline             接收 Claude Code statusLine stdin JSON", env!("CARGO_PKG_VERSION"));
+            println!("QuotaTray v{}\n用法:\n  quotatray                                 启动托盘监控器\n  quotatray status [--fast] [--json|--prompt] 终端输出额度 (--prompt 输出紧凑状态栏文本)\n  quotatray mcp                             启动本地只读 MCP Server (stdio JSON-RPC 2.0)\n  quotatray statusline                      接收 Claude Code statusLine stdin JSON", env!("CARGO_PKG_VERSION"));
             std::process::exit(0);
         }
         _ => {}
@@ -1103,12 +1205,21 @@ pub fn run() {
         })
         .collect();
 
+    let (_, initial_sb_json) = ide_bridge::build_statusbar_payload(
+        &initial_snaps,
+        initial_cfg.display_mode != "used",
+        initial_cfg.warn_percent,
+        initial_cfg.critical_percent,
+    );
+
     let state = Arc::new(AppState {
         ctx: providers::Ctx::new(),
         snaps: Mutex::new(initial_snaps),
         cache: Mutex::new(disk_cache),
         alerts: Mutex::new(alerts::AlertTracker::load_from_disk()),
         telemetry: Mutex::new(telemetry::TelemetryStore::load_from_disk()),
+        incidents: incidents::IncidentRadar::default(),
+        statusbar_json: Arc::new(std::sync::RwLock::new(initial_sb_json)),
         wake: Notify::new(),
         local_wake: Arc::new(Notify::new()),
         refreshing: Mutex::new(()),
@@ -1163,7 +1274,13 @@ pub fn run() {
             register_mcp_host,
             get_ledger_report,
             test_webhook,
-            set_capsule_click_through
+            set_capsule_click_through,
+            get_project_analytics,
+            get_upstream_incidents,
+            get_wsl_environments,
+            get_ide_statusbar_targets,
+            install_ide_statusbar,
+            get_powershell_prompt_snippet
         ])
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
@@ -1270,7 +1387,10 @@ pub fn run() {
             std::thread::spawn(|| {
                 let _ = app_icons::get_cached_icons();
             });
-            turbo_browser::start_loopback_bridge(state.local_wake.clone());
+            turbo_browser::start_loopback_bridge(
+                state.local_wake.clone(),
+                state.statusbar_json.clone(),
+            );
 
             let home = state.ctx.home.clone();
             tauri::async_runtime::spawn(watch_local_quota_files(home, state.clone()));

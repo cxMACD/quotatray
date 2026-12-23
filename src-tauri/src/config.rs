@@ -29,6 +29,8 @@ pub struct Config {
     pub capsule_smart_focus: bool,
     /// "horizontal" | "vertical"
     pub capsule_orientation: String,
+    /// "bars" (numeric % + progress bar) | "rings" (CodexBar-style minimalist 360° circular arc gauge `16A`)
+    pub capsule_style: String,
     /// Fade dock capsule to ghost opacity on mouse hover so it never blocks coding.
     pub capsule_ghost: bool,
     /// Magnetic edge auto-hide (`9A`): collapse dock capsule into a thin breathing bar when dragged near screen edges.
@@ -92,6 +94,7 @@ impl Default for Config {
             capsule_minimized: false,
             capsule_smart_focus: false,
             capsule_orientation: "horizontal".into(),
+            capsule_style: "bars".into(),
             capsule_ghost: true,
             capsule_edge_snap: true,
             capsule_click_through: false,
@@ -245,6 +248,9 @@ pub fn parse(text: &str) -> Result<Config, serde_json::Error> {
     }
     if !matches!(cfg.capsule_orientation.as_str(), "horizontal" | "vertical") {
         cfg.capsule_orientation = "horizontal".into();
+    }
+    if !matches!(cfg.capsule_style.as_str(), "bars" | "rings") {
+        cfg.capsule_style = "bars".into();
     }
     if !matches!(cfg.lang.as_str(), "zh" | "en" | "system") {
         cfg.lang = "zh".into();

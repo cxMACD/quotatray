@@ -10,6 +10,7 @@ import type {
   ProviderSnapshot,
   ThemeId,
   UpdateInfo,
+  UpstreamIncident,
 } from "./types";
 import { representativeUsedPercent } from "./pace";
 import { ProviderCard } from "./ProviderCard";
@@ -164,6 +165,7 @@ export default function App() {
   const [availableUpdate, setAvailableUpdate] = useState<string | null>(null);
   const [backendTips, setBackendTips] = useState<AdvisorTip[]>([]);
   const [dismissedTipSig, setDismissedTipSig] = useState<string | null>(null);
+  const [incidents, setIncidents] = useState<Record<string, UpstreamIncident>>({});
 
   const lang = resolveLang(config.lang);
   const isEn = lang === "en";
@@ -239,6 +241,10 @@ export default function App() {
       .then(setBackendTips)
       .catch(() => {});
 
+    invoke<Record<string, UpstreamIncident>>("get_upstream_incidents")
+      .then(setIncidents)
+      .catch(() => {});
+
     const unQuota = listen<ProviderSnapshot[]>("quota-updated", (e) => {
       setSnaps(e.payload);
       setLoading(false);
@@ -261,6 +267,9 @@ export default function App() {
     const unUpd = listen<string>("update-available", (e) => {
       setAvailableUpdate(e.payload);
     });
+    const unInc = listen<Record<string, UpstreamIncident>>("incidents-updated", (e) => {
+      setIncidents(e.payload ?? {});
+    });
 
     const updTimer = setTimeout(() => {
       invoke<UpdateInfo>("check_update")
@@ -276,6 +285,7 @@ export default function App() {
       unAdv.then((f) => f());
       unCfg.then((f) => f());
       unUpd.then((f) => f());
+      unInc.then((f) => f());
     };
   }, []);
 
@@ -650,6 +660,7 @@ export default function App() {
                 displayMode={config.displayMode}
                 lang={lang}
                 demo={demo}
+                incident={incidents[s.id] ?? null}
                 onRemove={toggleWhitelistApp}
               />
             ))}

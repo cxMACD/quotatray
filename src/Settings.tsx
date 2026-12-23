@@ -6,11 +6,13 @@ import type {
   AutoUpdateMode,
   Config,
   CustomAccount,
+  IdeStatusbarTarget,
   LangId,
   McpHostStatus,
   ProviderSnapshot,
   ThemeId,
   UpdateInfo,
+  WslHome,
 } from "./types";
 import { localizeBackendText, resolveLang, themeLabel } from "./i18n";
 import { BrandIcon } from "./BrandIcon";
@@ -32,6 +34,7 @@ export const DEFAULT_CONFIG: Config = {
   capsuleClickThrough: false,
   capsuleAutoHideFullscreen: true,
   capsuleOrientation: "horizontal",
+  capsuleStyle: "bars",
   capsuleGhost: true,
   hotkey: "Alt+Q",
   autoUpdateMode: "silent",
@@ -153,6 +156,17 @@ export function Settings({
   const [mcpMsg, setMcpMsg] = useState<string | null>(null);
   const [testingWebhook, setTestingWebhook] = useState(false);
   const [webhookMsg, setWebhookMsg] = useState<string | null>(null);
+  const [wslHomes, setWslHomes] = useState<WslHome[]>([]);
+  const [ideTargets, setIdeTargets] = useState<IdeStatusbarTarget[]>(
+    demo
+      ? [
+          { id: "vscode", name: "VS Code", extDir: "~/.vscode/extensions", detected: true, installed: false },
+          { id: "cursor", name: "Cursor", extDir: "~/.cursor/extensions", detected: true, installed: false },
+        ]
+      : [],
+  );
+  const [ideBusy, setIdeBusy] = useState<string | null>(null);
+  const [ideMsg, setIdeMsg] = useState<string | null>(null);
 
   const lang = resolveLang(cfg.lang);
   const isEn = lang === "en";
@@ -161,7 +175,54 @@ export function Settings({
     if (demo) return;
     invoke<boolean>("get_autostart").then(setAutostart).catch(() => {});
     invoke<McpHostStatus[]>("get_mcp_hosts_status").then(setMcpHosts).catch(() => {});
+    invoke<WslHome[]>("get_wsl_environments").then(setWslHomes).catch(() => {});
+    invoke<IdeStatusbarTarget[]>("get_ide_statusbar_targets").then(setIdeTargets).catch(() => {});
   }, [demo]);
+
+  const handleInstallIdeStatusbar = async (targetId: string) => {
+    setIdeBusy(targetId);
+    setIdeMsg(null);
+    setError(null);
+    if (demo) {
+      setIdeTargets((prev) =>
+        prev.map((t) => (targetId === "all" || t.id === targetId ? { ...t, installed: true } : t)),
+      );
+      setIdeMsg(isEn ? "✓ Installed Status Bar Companion" : "✓ 已装入编辑器底部状态栏伴侣插件");
+      setIdeBusy(null);
+      return;
+    }
+    try {
+      const next = await invoke<IdeStatusbarTarget[]>("install_ide_statusbar", { targetId });
+      setIdeTargets(next);
+      setIdeMsg(
+        isEn
+          ? "✓ Installed Status Bar Companion (Reload editor window once to activate)"
+          : "✓ 已一键装入编辑器底部状态栏伴侣插件（在编辑器按 Ctrl+Shift+P 执行 Reload Window 即刻生效）",
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setIdeBusy(null);
+    }
+  };
+
+  const handleCopyPsPrompt = async () => {
+    try {
+      const snippet = demo
+        ? 'function prompt { "[$((quotatray status --prompt))] PS > " }'
+        : await invoke<string>("get_powershell_prompt_snippet");
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(snippet);
+      }
+      setIdeMsg(
+        isEn
+          ? "✓ Copied PowerShell $PROFILE prompt snippet to clipboard!"
+          : "✓ 已复制 PowerShell 终端实时额度提示符代码到剪贴板（粘贴至 $PROFILE 即可）",
+      );
+    } catch (e) {
+      setError(String(e));
+    }
+  };
 
   const handleRegisterMcp = async (hostId: string) => {
     setMcpBusy(hostId);
@@ -611,6 +672,25 @@ export function Settings({
               </button>
             </div>
           </div>
+          <div className="mode-row">
+            <span>{isEn ? "Gauge Style" : "表盘视觉形态"}</span>
+            <div className="seg-pair">
+              <button
+                type="button"
+                className={`seg-btn ${(cfg.capsuleStyle ?? "bars") === "bars" ? "active" : ""}`}
+                onClick={() => setCfg({ ...cfg, capsuleStyle: "bars" })}
+              >
+                {isEn ? "Numeric Bars" : "数字进度条"}
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${cfg.capsuleStyle === "rings" ? "active" : ""}`}
+                onClick={() => setCfg({ ...cfg, capsuleStyle: "rings" })}
+              >
+                {isEn ? "360° Arc Rings" : "极简圆环表盘"}
+              </button>
+            </div>
+          </div>
 
           {dockCandidateApps.length > 0 && (
             <div className="app-picker-block">
@@ -974,6 +1054,74 @@ export function Settings({
             </div>
             {webhookMsg && <div className="update-ok">{webhookMsg}</div>}
           </div>
+        </section>
+
+        <section className="s-group">
+          <div className="s-title">
+            {isEn
+              ? "IDE Bottom Status Bar, Terminal Prompt & WSL2 Bridge"
+              : "编辑器底部状态栏直投、终端提示符 & WSL2 跨子系统穿透"}
+          </div>
+          <div className="vault-badge">
+            <span className="vault-dot" />
+            <span>
+              {wslHomes.length > 0
+                ? (isEn
+                    ? `WSL2 Auto-Bridge Active: ${wslHomes.map((w) => `${w.distro} (${w.detectedTools.join(", ")})`).join(" · ")}`
+                    : `WSL2 跨子系统已穿透：${wslHomes.map((w) => `${w.distro} (${w.detectedTools.join(" / ")})`).join(" · ")}`)
+                : (isEn
+                    ? "WSL2 Auto-Bridge Ready (penetrates \\\\wsl.localhost automatically when WSL2 is active)"
+                    : "WSL2 跨子系统自动穿透已就绪（启动 Ubuntu/WSL2 时自动只读聚合子系统内 Claude / Codex / Gemini 额度）")}
+            </span>
+          </div>
+          <div className="mcp-host-list">
+            {ideTargets.map((ide) => (
+              <div key={ide.id} className="mcp-host-row">
+                <div className="mcp-host-meta">
+                  <strong>{ide.name}</strong>
+                  <span title={ide.extDir}>
+                    {ide.installed
+                      ? (isEn ? "Status Bar Installed ✓" : "状态栏伴侣已装入 ✓")
+                      : ide.detected
+                        ? (isEn ? "Detected on PC" : "已检出编辑器扩展目录")
+                        : (isEn ? "Optional" : "可安装")}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={ide.installed ? "btn-secondary compact-btn" : "btn-primary compact-btn"}
+                  disabled={ideBusy !== null}
+                  onClick={() => handleInstallIdeStatusbar(ide.id)}
+                >
+                  {ideBusy === ide.id
+                    ? "…"
+                    : ide.installed
+                      ? (isEn ? "Reinstall" : "更新插件")
+                      : (isEn ? "Install to Status Bar" : "一键装入状态栏")}
+                </button>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {ideTargets.some((t) => t.detected && !t.installed) && (
+              <button
+                type="button"
+                className="btn-primary compact-btn"
+                disabled={ideBusy !== null}
+                onClick={() => handleInstallIdeStatusbar("all")}
+              >
+                {isEn ? "Install to All Detected IDEs" : "一键装入全部编辑器状态栏"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-secondary compact-btn"
+              onClick={handleCopyPsPrompt}
+            >
+              {isEn ? "Copy PowerShell Prompt Snippet" : "复制 PowerShell 终端实时额度提示符"}
+            </button>
+          </div>
+          {ideMsg && <div className="update-ok">{ideMsg}</div>}
         </section>
 
         <section className="s-group">

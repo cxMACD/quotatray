@@ -84,9 +84,17 @@ pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
     }
 
     let dir = claude_dir(ctx);
-    let cred_path = dir.join(".credentials.json");
+    let mut cred_source = "Claude OAuth /api/oauth/usage".to_string();
+    let cred_path = if dir.join(".credentials.json").exists() {
+        dir.join(".credentials.json")
+    } else if let Some((distro, wsl_p)) = crate::wsl::find_first_file_in_wsl(".claude/.credentials.json") {
+        cred_source = format!("Claude OAuth (WSL2 {distro})");
+        wsl_p
+    } else {
+        dir.join(".credentials.json")
+    };
 
-    // 2. Official OAuth credentials
+    // 2. Official OAuth credentials (Windows host or WSL2!)
     if cred_path.exists() {
         let creds = read_json(&cred_path)?;
         let oauth = &creds["claudeAiOauth"];
@@ -110,14 +118,21 @@ pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
             let body: Value = check_status(resp, "Claude 用量接口").await?.json().await?;
             return Ok(Fetched {
                 plan,
-                source: "Claude OAuth /api/oauth/usage".into(),
+                source: cred_source,
                 windows: parse_usage(&body),
             });
         }
     }
 
-    // 3. Automatic upstream penetration from `~/.claude/settings.json`
-    if let Some((base_url, api_key, model)) = read_custom_upstream(&dir.join("settings.json")) {
+    // 3. Automatic upstream penetration from `~/.claude/settings.json` (Windows host or WSL2)
+    let settings_file = if dir.join("settings.json").exists() {
+        dir.join("settings.json")
+    } else if let Some((_, wsl_s)) = crate::wsl::find_first_file_in_wsl(".claude/settings.json") {
+        wsl_s
+    } else {
+        dir.join("settings.json")
+    };
+    if let Some((base_url, api_key, model)) = read_custom_upstream(&settings_file) {
         let mut fetched =
             gateways::probe_upstream(ctx, &base_url, api_key.as_deref(), model.as_deref()).await?;
         if fetched.plan.is_none() {

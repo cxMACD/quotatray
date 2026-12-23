@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { CapsuleOrientation, Config, DisplayMode, ProviderSnapshot } from "./types";
+import type { CapsuleOrientation, CapsuleStyle, Config, DisplayMode, ProviderSnapshot } from "./types";
 import { level, representativeUsedPercent } from "./pace";
 import { BrandIcon } from "./BrandIcon";
 import { APP_CATALOG } from "./AppPicker";
@@ -239,6 +239,7 @@ export function MiniCapsule({
   );
 
   const isVertical = config.capsuleOrientation === "vertical";
+  const isRingMode = config.capsuleStyle === "rings";
   const isMinimized = Boolean(config.capsuleMinimized);
   const isSmartFocus = Boolean(config.capsuleSmartFocus);
   const isEdgeSnap = config.capsuleEdgeSnap ?? true;
@@ -320,7 +321,7 @@ export function MiniCapsule({
     syncWindowToIntrinsicBounds(true);
     const raf = requestAnimationFrame(() => syncWindowToIntrinsicBounds(false));
     return () => cancelAnimationFrame(raf);
-  }, [inTauri, isVertical, isMinimized, isSmartFocus, isEdgeCollapsed, visibleSlots.length, foldedCount, lang, config.displayMode]);
+  }, [inTauri, isVertical, isRingMode, isMinimized, isSmartFocus, isEdgeCollapsed, visibleSlots.length, foldedCount, lang, config.displayMode]);
 
   useEffect(() => {
     if (!inTauri || !stripRef.current || typeof ResizeObserver === "undefined") return;
@@ -467,6 +468,15 @@ export function MiniCapsule({
     }
   };
 
+  const toggleCapsuleStyle = () => {
+    const nextStyle: CapsuleStyle = isRingMode ? "bars" : "rings";
+    const next: Config = { ...config, capsuleStyle: nextStyle };
+    onUpdateConfig?.(next);
+    if (inTauri) {
+      invoke("save_config", { cfg: next }).catch(() => {});
+    }
+  };
+
   const toggleCapsuleMinimize = () => {
     const next: Config = { ...config, capsuleMinimized: !isMinimized };
     setHovered(false);
@@ -580,35 +590,67 @@ export function MiniCapsule({
       </div>
 
       {visibleSlots.length > 0 && (
-        <div className="dock-slots">
-          {visibleSlots.map((slot) => (
-            <button
-              type="button"
-              key={slot.id}
-              className={`dock-slot ${slot.isBurning ? "burning" : ""}`}
-              onClick={openPopover}
-              onContextMenu={(e) => hideSlotFromBar(e, slot.id)}
-              title={
-                slot.showBar
-                  ? t.dockSlotTip(slot.name, config.displayMode === "remaining", slot.badgeText)
-                  : `${slot.name} (${slot.badgeText})`
-              }
-            >
-              <div className="dock-icon-wrap">
-                <BrandIcon id={slot.id} name={slot.rawName} size={26} />
-                {slot.isBurning && <span className="dock-burn-dot" aria-hidden="true" />}
-              </div>
-              <span className={`dock-pct ${slot.lv}`}>{slot.badgeText}</span>
-              {slot.showBar && (
-                <div className="dock-bar">
-                  <div
-                    className={`dock-bar-fill ${slot.lv}`}
-                    style={{ width: `${Math.max(8, Math.min(100, slot.barPct))}%` }}
-                  />
-                </div>
-              )}
-            </button>
-          ))}
+        <div className={`dock-slots ${isRingMode ? "rings-mode" : ""}`}>
+          {visibleSlots.map((slot) => {
+            const r = 13.5;
+            const circ = 2 * Math.PI * r;
+            const pctClamped = slot.showBar ? Math.max(6, Math.min(100, slot.barPct)) : 100;
+            const dashOffset = circ * (1 - pctClamped / 100);
+            return (
+              <button
+                type="button"
+                key={slot.id}
+                className={`dock-slot ${isRingMode ? "ring-slot" : ""} ${slot.isBurning ? "burning" : ""}`}
+                onClick={openPopover}
+                onContextMenu={(e) => hideSlotFromBar(e, slot.id)}
+                title={
+                  slot.showBar
+                    ? t.dockSlotTip(slot.name, config.displayMode === "remaining", slot.badgeText)
+                    : `${slot.name} (${slot.badgeText})`
+                }
+              >
+                {isRingMode ? (
+                  <div className="dock-ring-gauge">
+                    <svg width="32" height="32" viewBox="0 0 32 32" className="dock-ring-svg" aria-hidden="true">
+                      <circle cx="16" cy="16" r={r} className="dock-ring-track" strokeWidth="2.5" fill="none" />
+                      <circle
+                        cx="16"
+                        cy="16"
+                        r={r}
+                        className={`dock-ring-arc ${slot.lv}`}
+                        strokeWidth="2.5"
+                        fill="none"
+                        strokeLinecap="round"
+                        strokeDasharray={circ.toFixed(2)}
+                        strokeDashoffset={dashOffset.toFixed(2)}
+                        transform="rotate(-90 16 16)"
+                      />
+                    </svg>
+                    <div className="dock-ring-center">
+                      <BrandIcon id={slot.id} name={slot.rawName} size={18} />
+                    </div>
+                    {slot.isBurning && <span className="dock-burn-dot" aria-hidden="true" />}
+                  </div>
+                ) : (
+                  <>
+                    <div className="dock-icon-wrap">
+                      <BrandIcon id={slot.id} name={slot.rawName} size={26} />
+                      {slot.isBurning && <span className="dock-burn-dot" aria-hidden="true" />}
+                    </div>
+                    <span className={`dock-pct ${slot.lv}`}>{slot.badgeText}</span>
+                    {slot.showBar && (
+                      <div className="dock-bar">
+                        <div
+                          className={`dock-bar-fill ${slot.lv}`}
+                          style={{ width: `${Math.max(8, Math.min(100, slot.barPct))}%` }}
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+              </button>
+            );
+          })}
           {foldedCount > 0 && (
             <span
               className="dock-folded-badge"
@@ -657,6 +699,23 @@ export function MiniCapsule({
               strokeLinecap="round"
               strokeLinejoin="round"
             />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          className={`dock-btn ${isRingMode ? "active" : ""}`}
+          onClick={toggleCapsuleStyle}
+          title={
+            lang === "en"
+              ? (isRingMode ? "Switch to Numeric Progress Bars" : "Switch to Minimalist 360° Arc Ring Gauges")
+              : (isRingMode ? "切换为数字进度条胶囊模式" : "切换为极简圆环电量表盘模式 (Arc Ring)")
+          }
+          aria-label="切换极简圆环表盘"
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+            <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeOpacity="0.3" strokeWidth="1.6" />
+            <path d="M8 2.5A5.5 5.5 0 1 1 3.1 10.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
         </button>
 

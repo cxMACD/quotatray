@@ -12,12 +12,16 @@ const ENDPOINT: &str = "https://cloudcode-pa.googleapis.com/v1internal";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 
 pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
-    let path = ctx.home.join(".gemini").join("oauth_creds.json");
-    if !path.exists() {
+    let host_path = ctx.home.join(".gemini").join("oauth_creds.json");
+    let (path, source_lbl) = if host_path.exists() {
+        (host_path, "Code Assist retrieveUserQuota".to_string())
+    } else if let Some((distro, wsl_p)) = crate::wsl::find_first_file_in_wsl(".gemini/oauth_creds.json") {
+        (wsl_p, format!("Code Assist (WSL2 {distro})"))
+    } else {
         return Err(FetchError::NotConfigured(
             "未检测到 Gemini CLI 登录（运行 gemini 选择 Google 登录）".into(),
         ));
-    }
+    };
     let creds = read_json(&path)?;
     let token = access_token(ctx, &creds).await?;
 
@@ -46,7 +50,7 @@ pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
     let quota: Value = post(ctx, &token, "retrieveUserQuota", &req).await?;
     Ok(Fetched {
         plan,
-        source: "Code Assist retrieveUserQuota".into(),
+        source: source_lbl,
         windows: parse_quota(&quota),
     })
 }

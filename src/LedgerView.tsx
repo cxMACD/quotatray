@@ -4,6 +4,7 @@ import type {
   Config,
   DisplayMode,
   LedgerReport,
+  ProjectAnalyticsReport,
   ProviderLedgerEntry,
   ProviderSnapshot,
   SubscriptionMeta,
@@ -56,6 +57,46 @@ function buildDemoLedger(snaps: ProviderSnapshot[], subs: SubscriptionMeta[]): L
     totalMonthlyCnyEquiv: Math.round(totalMonthlyCnyEquiv * 10) / 10,
     entries,
   };
+}
+
+function buildDemoProjects(): ProjectAnalyticsReport {
+  return {
+    totalTokens7d: 18_420_000,
+    totalCachedTokens7d: 16_950_000,
+    overallCacheHitPct: 92.6,
+    totalSavedUsd7d: 41.85,
+    topProjects: [
+      {
+        projectName: "quotatray",
+        tool: "Codex + Claude Code",
+        totalTokens: 11_240_000,
+        cachedTokens: 10_580_000,
+        outputTokens: 142_000,
+        cacheHitPct: 95.3,
+        savedUsd: 26.12,
+        sharePct: 61.0,
+        sessionsCount: 14,
+      },
+      {
+        projectName: "starrift-lone",
+        tool: "Claude Code",
+        totalTokens: 7_180_000,
+        cachedTokens: 6_370_000,
+        outputTokens: 96_000,
+        cacheHitPct: 89.9,
+        savedUsd: 15.73,
+        sharePct: 39.0,
+        sessionsCount: 8,
+      },
+    ],
+  };
+}
+
+function fmtCompactTokens(n: number): string {
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
 }
 
 function AreaTrendChart({
@@ -299,6 +340,7 @@ export function LedgerView({
   const isRemaining = config.displayMode === "remaining";
   const [horizon, setHorizon] = useState<"24h" | "7d">("7d");
   const [report, setReport] = useState<LedgerReport | null>(null);
+  const [projReport, setProjReport] = useState<ProjectAnalyticsReport | null>(null);
   const [editingSubId, setEditingSubId] = useState<string | null>(null);
   const [priceInput, setPriceInput] = useState<string>("");
   const [currencyInput, setCurrencyInput] = useState<string>("CNY");
@@ -311,11 +353,15 @@ export function LedgerView({
   useEffect(() => {
     if (demo) {
       setReport(buildDemoLedger(snaps, subs));
+      setProjReport(buildDemoProjects());
       return;
     }
     invoke<LedgerReport>("get_ledger_report")
       .then(setReport)
       .catch(() => setReport(buildDemoLedger(snaps, subs)));
+    invoke<ProjectAnalyticsReport>("get_project_analytics")
+      .then(setProjReport)
+      .catch(() => {});
   }, [demo, snaps, subs]);
 
   const openSubEditor = (entry: ProviderLedgerEntry) => {
@@ -454,6 +500,55 @@ export function LedgerView({
           </button>
           {shareMsg && <div className="scan-result-note">{shareMsg}</div>}
         </section>
+
+        {projReport && projReport.topProjects.length > 0 && (
+          <section className="s-group">
+            <div className="ledger-top-head">
+              <div>
+                <div className="s-title">
+                  {isEn
+                    ? "Project Burn Leaderboard & Prompt Cache Savings"
+                    : "项目级烧额度排行榜 & Prompt 缓存省钱透视"}
+                </div>
+                <div className="mcp-desc">
+                  {isEn
+                    ? `7d Total: ${fmtCompactTokens(projReport.totalTokens7d)} tokens · Cache Hit ${projReport.overallCacheHitPct}% · Saved ~$${projReport.totalSavedUsd7d}`
+                    : `近 7 日共处理 ${fmtCompactTokens(projReport.totalTokens7d)} Token · 缓存命中率 ${projReport.overallCacheHitPct}% · 已为你省下约 $${projReport.totalSavedUsd7d}`}
+                </div>
+              </div>
+            </div>
+            <div className="proj-burn-list">
+              {projReport.topProjects.map((p, idx) => (
+                <div key={p.projectName} className="proj-burn-item">
+                  <div className="proj-burn-top">
+                    <div className="proj-burn-title">
+                      <span className="proj-rank">#{idx + 1}</span>
+                      <strong>{p.projectName}</strong>
+                      <span className="proj-tool-tag">{p.tool}</span>
+                    </div>
+                    <div className="proj-burn-stats">
+                      <span className="proj-cache-badge">
+                        {isEn ? `Cache ${p.cacheHitPct}%` : `缓存 ${p.cacheHitPct}%`}
+                      </span>
+                      {p.savedUsd >= 0.05 && (
+                        <span className="proj-saved-tag">
+                          {isEn ? `-$${p.savedUsd}` : `省 $${p.savedUsd}`}
+                        </span>
+                      )}
+                      <strong>{fmtCompactTokens(p.totalTokens)}</strong>
+                    </div>
+                  </div>
+                  <div className="q-track" style={{ height: 4 }}>
+                    <div
+                      className="q-fill ok"
+                      style={{ width: `${Math.max(5, Math.min(100, p.sharePct))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {report && report.entries.length === 0 && (
           <div className="picker-banner">

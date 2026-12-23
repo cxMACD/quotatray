@@ -3,6 +3,15 @@
 All notable changes to **QuotaTray** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-23
+
+### Added
+- **WSL2 Cross-Subsystem Quota Penetration (`12A` in `wsl.rs`)**: Zero-freeze Win32 Registry (`Lxss`) + bounded `\\wsl.localhost\<Distro>\home\<user>` discovery (zero `wsl.exe` cold-boot spawns) automatically bridges Claude Code, OpenAI Codex, Gemini CLI, and Kimi Code running inside Ubuntu/WSL2 onto the Windows desktop.
+- **Project-Level Burn Leaderboard & Prompt Cache Cost-Savings X-Ray (`13A` in `project_analytics.rs`)**: Pure-local, zero-prompt-content numeric counter analysis across recent Claude Code & Codex sessions, ranking Top 6 token-consuming repositories and computing 7-day Prompt Cache hit rates & USD saved.
+- **Official Upstream Service Incident Radar (`14A` in `incidents.rs`)**: 5-minute cached polling of official Anthropic, OpenAI, Cursor, GitHub Copilot, and DeepSeek Statuspage feeds, illuminating an instant `⚠ 官方异常 / Outage` badge during upstream incidents so developers distinguish platform outages from personal rate-limits.
+- **1-Click IDE Bottom Status Bar Companion & Terminal Prompt Bridge (`15A` in `ide_bridge.rs`)**: Installs a zero-dependency status bar companion extension directly into VS Code, Cursor, Windsurf, Trae/Trae CN, Qoder/Qoder CN, and Antigravity (powered by `<0.1ms` in-memory `GET http://127.0.0.1:19321/api/statusbar`), plus `quotatray status --prompt` and a 1-click PowerShell `$PROFILE` prompt snippet.
+- **Minimalist 360° Arc Ring Gauge Capsule (`16A` in `MiniCapsule.tsx`)**: CodexBar-inspired concentric SVG circular progress rings (`capsuleStyle: "rings"`) toggleable in 1 click directly on the desktop dock strip, shrinking capsule footprint by ~40%.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added

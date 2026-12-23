@@ -29,21 +29,32 @@ pub fn fetch_local_only(ctx: &Ctx) -> Option<Fetched> {
 }
 
 pub async fn fetch(ctx: &Ctx) -> Result<Fetched, FetchError> {
-    let home = codex_home(ctx);
-    if !home.exists() {
-        return Err(FetchError::NotConfigured("未检测到 Codex CLI".into()));
-    }
+    let host_home = codex_home(ctx);
+    let (home, wsl_tag) = if host_home.exists() {
+        (host_home, None)
+    } else if let Some((distro, wsl_dir)) = crate::wsl::find_first_dir_in_wsl(".codex") {
+        (wsl_dir, Some(distro))
+    } else {
+        return Err(FetchError::NotConfigured("未检测到 Codex CLI（宿主机或 WSL2）".into()));
+    };
+
+    let tag_source = |mut f: Fetched| {
+        if let Some(ref d) = wsl_tag {
+            f.source = format!("{} (WSL2 {d})", f.source);
+        }
+        f
+    };
 
     let api_err = match read_auth(&home) {
         Some(auth) => match fetch_with_refresh(ctx, &auth).await {
-            Ok(f) => return Ok(f),
+            Ok(f) => return Ok(tag_source(f)),
             Err(e) => Some(e),
         },
         None => None,
     };
 
     if let Some(f) = latest_rate_limits_from_logs(&home.join("sessions"))? {
-        return Ok(f);
+        return Ok(tag_source(f));
     }
 
     if let Some((base_url, model)) = read_custom_gateway(&home.join("config.toml"))

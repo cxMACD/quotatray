@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { DisplayMode, ProviderSnapshot, QuotaWindow } from "./types";
+import type { DisplayMode, ProviderSnapshot, QuotaWindow, UpstreamIncident } from "./types";
 import { computeElapsedPercent, formatDuration, level, projectPace } from "./pace";
 import { BrandIcon } from "./BrandIcon";
 import { I18N, localizeBackendText, type ResolvedLang } from "./i18n";
@@ -194,6 +194,7 @@ export function ProviderCard({
   displayMode,
   lang = "zh",
   demo = false,
+  incident,
   onRemove,
 }: {
   snap: ProviderSnapshot;
@@ -203,6 +204,7 @@ export function ProviderCard({
   displayMode: DisplayMode;
   lang?: ResolvedLang;
   demo?: boolean;
+  incident?: UpstreamIncident | null;
   onRemove?: (id: string) => void;
 }) {
   const t = I18N[lang];
@@ -245,6 +247,18 @@ export function ProviderCard({
         <div className="q-card-title">
           <BrandIcon id={snap.id} name={snap.name} size={22} />
           <span className="q-name">{displayName}</span>
+          {incident && (
+            <span
+              className={`q-incident-pill ${incident.indicator === "critical" || incident.indicator === "major" ? "critical" : "warn"}`}
+              title={
+                isEn
+                  ? `Official Upstream Incident: ${incident.description}`
+                  : `官方服务异常通报：${incident.description}`
+              }
+            >
+              {isEn ? "⚠ Outage" : "⚠ 官方异常"}
+            </span>
+          )}
           {snap.stale && (
             <span className="q-pill-stale" title={snap.staleReason ?? t.cachedTip}>
               {t.cachedBadge}
