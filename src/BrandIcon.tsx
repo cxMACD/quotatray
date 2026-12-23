@@ -18,6 +18,7 @@ export type BrandKey =
   | "volcengine"
   | "codebuddy"
   | "cursor"
+  | "windsurf"
   | "copilot"
   | "gemini"
   | "deepseek"
@@ -42,6 +43,7 @@ export function resolveBrandKey(id: string, name: string): BrandKey {
   if (s.includes("kimi") || s.includes("moonshot")) return "kimi";
   if (s.includes("minimax")) return "minimax";
   if (s.includes("codebuddy") || s.includes("workbuddy")) return "codebuddy";
+  if (s.includes("windsurf") || s.includes("codeium")) return "windsurf";
   if (s.includes("cursor")) return "cursor";
   if (s.includes("copilot") || s.includes("github")) return "copilot";
   if (s.includes("gemini")) return "gemini";
@@ -488,6 +490,31 @@ export function BrandIcon({
           <rect width="28" height="28" rx="7" fill={`url(#vc-${uid})`} />
           <path d="M5.6 20.4L11.8 7.4L16.2 16.4L13.6 20.4H5.6Z" fill="#FFFFFF" />
           <path d="M14.8 20.4L18.4 12.2L22.6 20.4H14.8Z" fill="rgba(255,255,255,0.78)" />
+        </>
+      )}
+
+      {/* 18b. Windsurf (Codeium) — Ocean teal-cyan squircle with flowing double wind-sail wave */}
+      {brand === "windsurf" && (
+        <>
+          <defs>
+            <linearGradient id={`ws-${uid}`} x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#09B6A2" />
+              <stop offset="100%" stopColor="#0284C7" />
+            </linearGradient>
+          </defs>
+          <rect width="28" height="28" rx="7" fill={`url(#ws-${uid})`} />
+          <path
+            d="M6.2 17.8C9.2 17.8 10.6 10.2 14.4 10.2C17.2 10.2 18.0 15.2 21.8 15.2"
+            stroke="#FFFFFF"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+          <path
+            d="M7.4 21.0C10.4 21.0 12.2 15.6 15.6 15.6C17.8 15.6 19.0 18.8 21.6 18.8"
+            stroke="rgba(255,255,255,0.72)"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
         </>
       )}
 

@@ -14,12 +14,15 @@ const HYSTERESIS_PCT: f64 = 5.0;
 pub struct Alert {
     pub title: String,
     pub body: String,
+    pub push_remote: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct AlertEntry {
     level: u8,
     last_fired_ms: i64,
+    #[serde(default)]
+    was_exhausted: bool,
 }
 
 /// Remembers alert levels per provider/pool across restarts (`~/.quotatray/alerts-state.json`),
@@ -77,7 +80,7 @@ impl AlertTracker {
 
     #[cfg(test)]
     pub fn evaluate(&mut self, snaps: &[ProviderSnapshot], warn: f64, critical: f64) -> Vec<Alert> {
-        self.evaluate_at(snaps, warn, critical, false, 1_800_000_000_000)
+        self.evaluate_at(snaps, warn, critical, false, false, 1_800_000_000_000)
     }
 
     pub fn evaluate_localized(
@@ -86,6 +89,7 @@ impl AlertTracker {
         warn: f64,
         critical: f64,
         is_en: bool,
+        notify_recovery: bool,
     ) -> Vec<Alert> {
         let is_initial_disk_boot = self.persisted_path.is_some() && !self.seeded_boot;
         self.seeded_boot = true;
@@ -107,6 +111,7 @@ impl AlertTracker {
                         self.entries.entry(key).or_insert(AlertEntry {
                             level: 2,
                             last_fired_ms: now,
+                            was_exhausted: true,
                         });
                         seeded_any = true;
                     }
@@ -117,7 +122,7 @@ impl AlertTracker {
             }
         }
 
-        let fired = self.evaluate_at(snaps, warn, critical, is_en, now);
+        let fired = self.evaluate_at(snaps, warn, critical, is_en, notify_recovery, now);
         if !fired.is_empty() {
             self.persist_if_configured();
         }
@@ -130,6 +135,7 @@ impl AlertTracker {
         warn: f64,
         critical: f64,
         is_en: bool,
+        notify_recovery: bool,
         now: i64,
     ) -> Vec<Alert> {
         let mut out = vec![];
@@ -159,6 +165,10 @@ impl AlertTracker {
                 let new_lv = level(pct, warn, critical);
                 let entry = self.entries.entry(key).or_default();
                 let old_lv = entry.level;
+                if pct >= 99.0 && !entry.was_exhausted {
+                    entry.was_exhausted = true;
+                    dirty = true;
+                }
 
                 if new_lv > old_lv {
                     let cooled_down = entry.last_fired_ms == 0
@@ -177,16 +187,18 @@ impl AlertTracker {
                             out.push(Alert {
                                 title: format!("{head}: {}", s.name),
                                 body: format!("{label} is {pct:.0}% used"),
+                                push_remote: new_lv == 2,
                             });
                         } else {
                             let head = if new_lv == 2 {
-                                "额度即将耗尽"
+                                "额度耗尽 / 限流告警"
                             } else {
                                 "额度用量提醒"
                             };
                             out.push(Alert {
                                 title: format!("{head}：{}", s.name),
                                 body: format!("{label} 已使用 {pct:.0}%"),
+                                push_remote: new_lv == 2,
                             });
                         }
                     }
@@ -198,9 +210,29 @@ impl AlertTracker {
                         (critical - HYSTERESIS_PCT).max(warn)
                     };
                     if pct <= reset_threshold {
+                        let recovered_from_throttle = entry.was_exhausted && pct <= 80.0;
                         entry.level = new_lv;
                         if new_lv == 0 {
                             entry.last_fired_ms = 0;
+                        }
+                        if recovered_from_throttle {
+                            entry.was_exhausted = false;
+                            if notify_recovery {
+                                let rem_pct = (100.0 - pct).max(0.0);
+                                if is_en {
+                                    out.push(Alert {
+                                        title: format!("Quota Unblocked: {}", s.name),
+                                        body: format!("{label} is now unlocked ({rem_pct:.0}% available)"),
+                                        push_remote: true,
+                                    });
+                                } else {
+                                    out.push(Alert {
+                                        title: format!("限流已解除 · 额度回血：{}", s.name),
+                                        body: format!("{label} 已恢复可用（当前剩余 {rem_pct:.0}%），可继续执行任务"),
+                                        push_remote: true,
+                                    });
+                                }
+                            }
                         }
                         dirty = true;
                     }
@@ -244,11 +276,13 @@ impl AlertTracker {
                             out.push(Alert {
                                 title: format!("Unused Quota Resetting Soon: {}", s.name),
                                 body: format!("{} resets in {dur} with {rem_pct:.0}% still unused", w.label),
+                                push_remote: false,
                             });
                         } else {
                             out.push(Alert {
                                 title: format!("临期富余额度提醒：{}", s.name),
                                 body: format!("{} 将在 {dur}后重置，仍余 {rem_pct:.0}% 额度可用", w.label),
+                                push_remote: false,
                             });
                         }
                     }
@@ -317,9 +351,22 @@ mod tests {
         };
         let t0 = 1_800_000_000_000i64;
         // Fires AT MOST 1 alert for the Claude & GPT pool (not 2 separate alerts for 5h + weekly!)
-        assert_eq!(t.evaluate_at(&[make_ag(100.0)], 80.0, 95.0, false, t0).len(), 1);
+        assert_eq!(t.evaluate_at(&[make_ag(100.0)], 80.0, 95.0, false, false, t0).len(), 1);
         // Even if 5h fluctuates 0% -> 100% 5 minutes later while weekly is still 100%, ZERO spam!
-        assert!(t.evaluate_at(&[make_ag(0.0)], 80.0, 95.0, false, t0 + 300_000).is_empty());
-        assert!(t.evaluate_at(&[make_ag(100.0)], 80.0, 95.0, false, t0 + 600_000).is_empty());
+        assert!(t.evaluate_at(&[make_ag(0.0)], 80.0, 95.0, false, false, t0 + 300_000).is_empty());
+        assert!(t.evaluate_at(&[make_ag(100.0)], 80.0, 95.0, false, false, t0 + 600_000).is_empty());
+    }
+
+    #[test]
+    fn fires_recovery_alarm_when_throttled_pool_unlocks() {
+        let mut t = AlertTracker::default();
+        let t0 = 1_800_000_000_000i64;
+        let a1 = t.evaluate_at(&[snap(100.0)], 80.0, 95.0, false, true, t0);
+        assert_eq!(a1.len(), 1);
+        assert!(a1[0].push_remote);
+        let a2 = t.evaluate_at(&[snap(0.0)], 80.0, 95.0, false, true, t0 + 1_800_000);
+        assert_eq!(a2.len(), 1);
+        assert!(a2[0].title.contains("限流已解除"));
+        assert!(a2[0].push_remote);
     }
 }

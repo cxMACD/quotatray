@@ -7,6 +7,7 @@ import { I18N, localizeBackendText, type ResolvedLang } from "./i18n";
 
 const WEB_LOGIN_IDS = new Set([
   "chatgpt-web",
+  "claude-web",
   "grok-web",
   "muse-web",
   "aliyun-coding",
@@ -282,7 +283,31 @@ export function ProviderCard({
       </header>
 
       {snap.status.kind === "error" && (
-        <div className="q-error-box">{localizeBackendText(snap.status.message, lang)}</div>
+        <div className="q-error-box">
+          <div>{localizeBackendText(snap.status.message, lang)}</div>
+          {isWebProvider && !demo && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 7 }}>
+              <button
+                type="button"
+                className="btn-primary compact-btn"
+                onClick={runSilentTurboSync}
+                disabled={syncingSilent}
+              >
+                {syncingSilent
+                  ? (isEn ? "Syncing Browser…" : "正在读取浏览器…")
+                  : (isEn ? "Pull Sync" : "静默读取现有登录")}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary compact-btn"
+                onClick={openWebLogin}
+              >
+                {isEn ? "Open Web ↗" : "打开网页重登 ↗"}
+              </button>
+            </div>
+          )}
+          {syncNotice && <div className="q-muted-line" style={{ marginTop: 5 }}>{syncNotice}</div>}
+        </div>
       )}
 
       {snap.status.kind === "notConfigured" && (

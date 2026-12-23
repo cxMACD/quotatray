@@ -18,7 +18,7 @@ export type ProviderStatus =
 export interface ProviderSnapshot {
   id: string;
   name: string;
-  category: "ide" | "cli" | "codingPlan" | "balance" | "gateway" | string;
+  category: "ide" | "cli" | "codingPlan" | "balance" | "gateway" | "web" | string;
   plan: string | null;
   source: string;
   status: ProviderStatus;
@@ -48,6 +48,15 @@ export interface CustomAccount {
   apiKeyEnv?: string | null;
 }
 
+export interface SubscriptionMeta {
+  providerId: string;
+  monthlyPrice?: number | null;
+  currency: "CNY" | "USD" | string;
+  renewalDay?: number | null;
+}
+
+export type AutoUpdateMode = "silent" | "download" | "notify" | "off";
+
 export type ThemeId =
   | "obsidian-glass"
   | "frost-glass"
@@ -73,11 +82,17 @@ export interface Config {
   showCapsule: boolean;
   capsuleMinimized?: boolean;
   capsuleSmartFocus?: boolean;
+  capsuleEdgeSnap?: boolean;
+  capsuleClickThrough?: boolean;
+  capsuleAutoHideFullscreen?: boolean;
   capsuleOrientation: CapsuleOrientation;
   capsuleGhost: boolean;
   capsuleX?: number | null;
   capsuleY?: number | null;
   hotkey: string;
+  autoUpdateMode?: AutoUpdateMode;
+  notifyOnRecovery?: boolean;
+  webhookUrl?: string | null;
   enabledApps: string[];
   autoDiscover: boolean;
   disabled: string[];
@@ -88,6 +103,8 @@ export interface Config {
   qoderToken?: string | null;
   qoderRegion: string;
   codebuddyToken?: string | null;
+  aliyunApiKey?: string | null;
+  subscriptions?: SubscriptionMeta[];
   accounts: CustomAccount[];
 }
 
@@ -99,7 +116,10 @@ export interface UpdateInfo {
   notes: string;
   assetName: string | null;
   assetUrl: string | null;
+  portableAssetName?: string | null;
+  portableAssetUrl?: string | null;
   sha256Url: string | null;
+  isPortable?: boolean;
   securityVault: string;
 }
 
@@ -118,4 +138,28 @@ export interface McpHostStatus {
   configPath: string;
   detected: boolean;
   registered: boolean;
+}
+
+export interface ProviderLedgerEntry {
+  id: string;
+  name: string;
+  plan: string | null;
+  burn24hPct: number;
+  burn7dPct: number;
+  peakUsed7dPct: number;
+  throttleCount7d: number;
+  trackedHours: number;
+  curve24h: number[];
+  curve7d: number[];
+  roiGrade: "high_value" | "healthy" | "underused" | string;
+  monthlyPrice: number | null;
+  currency: string;
+  renewalInDays: number | null;
+}
+
+export interface LedgerReport {
+  generatedAtMs: number;
+  totalThrottles7d: number;
+  totalMonthlyCnyEquiv: number;
+  entries: ProviderLedgerEntry[];
 }

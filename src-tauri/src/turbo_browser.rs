@@ -108,6 +108,7 @@ struct BrowserProfileCandidate {
     label: &'static str,
     exe: PathBuf,
     user_data: PathBuf,
+    profile_subdir: String,
     mtime: std::time::SystemTime,
 }
 
@@ -115,6 +116,7 @@ struct BrowserProfileCandidate {
 fn cookie_domain_needle_for(provider_id: &str) -> Option<&'static [u8]> {
     match provider_id {
         "chatgpt-web" => Some(b"chatgpt.com"),
+        "claude-web" => Some(b"claude.ai"),
         "grok-web" => Some(b"grok.com"),
         "muse-web" => Some(b"muse.ai"),
         "aliyun-coding" => Some(b"aliyun.com"),
@@ -146,20 +148,27 @@ fn discover_chromium_profiles() -> Vec<BrowserProfileCandidate> {
         if !exe.is_file() || !user_data.join("Local State").is_file() {
             return;
         }
-        let ck = user_data.join("Default").join("Network").join("Cookies");
-        let Ok(meta) = std::fs::metadata(&ck) else {
-            return;
-        };
-        if !meta.is_file() {
-            return;
+        let mut subdirs = vec!["Default".to_string()];
+        for idx in 1..=6 {
+            subdirs.push(format!("Profile {idx}"));
         }
-        let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-        list.push(BrowserProfileCandidate {
-            label,
-            exe,
-            user_data,
-            mtime,
-        });
+        for sub in subdirs {
+            let ck = user_data.join(&sub).join("Network").join("Cookies");
+            let Ok(meta) = std::fs::metadata(&ck) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            list.push(BrowserProfileCandidate {
+                label,
+                exe: exe.clone(),
+                user_data: user_data.clone(),
+                profile_subdir: sub,
+                mtime,
+            });
+        }
     };
 
     if let Some(turbo_exe) = find_turbo_executable() {
@@ -245,11 +254,17 @@ pub fn scan_local_ai_environment() -> Vec<String> {
         if home.join(".cursor").exists() {
             add("cursor");
         }
+        if home.join(".codeium").join("windsurf").exists() {
+            add("windsurf");
+        }
     }
 
     if let Some(cfg_dir) = dirs::config_dir() {
         if cfg_dir.join("Cursor").exists() {
             add("cursor");
+        }
+        if cfg_dir.join("Windsurf").exists() {
+            add("windsurf");
         }
         if cfg_dir.join("Trae CN").exists() || cfg_dir.join("Trae").exists() {
             add("trae");
@@ -281,13 +296,18 @@ pub fn scan_local_ai_environment() -> Vec<String> {
     {
         let web_ids = [
             "chatgpt-web",
+            "claude-web",
             "grok-web",
             "muse-web",
             "aliyun-coding",
             "volcengine-coding",
         ];
         for prof in discover_chromium_profiles() {
-            let ck_path = prof.user_data.join("Default").join("Network").join("Cookies");
+            let ck_path = prof
+                .user_data
+                .join(&prof.profile_subdir)
+                .join("Network")
+                .join("Cookies");
             if let Some(bytes) = read_file_shared_windows(&ck_path) {
                 for wid in web_ids {
                     if let Some(needle) = cookie_domain_needle_for(wid)
@@ -386,7 +406,11 @@ fn find_drive_exe_substring(s: &str, suffix_lower: &str) -> Option<String> {
 /// Snapshots `Local State` + `Default\Network\Cookies` from the user's main Turbo Browser profile
 /// into `dest_mirror` without opening any visible window or disturbing the running browser.
 #[cfg(windows)]
-fn snapshot_turbo_cookies_to_mirror(source_ud: &Path, dest_mirror: &Path) -> Result<(), String> {
+fn snapshot_turbo_cookies_to_mirror(
+    source_ud: &Path,
+    profile_subdir: &str,
+    dest_mirror: &Path,
+) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
 
     let _ = std::fs::remove_dir_all(dest_mirror);
@@ -398,7 +422,7 @@ fn snapshot_turbo_cookies_to_mirror(source_ud: &Path, dest_mirror: &Path) -> Res
     let dst_ls = dest_mirror.join("Local State");
     std::fs::copy(&src_ls, &dst_ls).map_err(|e| format!("复制 Local State 失败: {e}"))?;
 
-    let src_ck = source_ud.join("Default").join("Network").join("Cookies");
+    let src_ck = source_ud.join(profile_subdir).join("Network").join("Cookies");
     let dst_ck = dest_net.join("Cookies");
 
     // 1. Fast path (<2ms): direct copy if Turbo Browser is currently closed
@@ -602,7 +626,12 @@ pub async fn sync_headless_from_existing_turbo(
             .filter(|id| {
                 matches!(
                     id.as_str(),
-                    "chatgpt-web" | "grok-web" | "muse-web" | "aliyun-coding" | "volcengine-coding"
+                    "chatgpt-web"
+                        | "claude-web"
+                        | "grok-web"
+                        | "muse-web"
+                        | "aliyun-coding"
+                        | "volcengine-coding"
                 )
             })
             .cloned()
@@ -644,9 +673,10 @@ pub async fn sync_headless_from_existing_turbo(
                 std::process::id()
             ));
             let src_ud_clone = cand.user_data.clone();
+            let sub_clone = cand.profile_subdir.clone();
             let mirror_clone = mirror_dir.clone();
             let snap_res = tauri::async_runtime::spawn_blocking(move || {
-                snapshot_turbo_cookies_to_mirror(&src_ud_clone, &mirror_clone)
+                snapshot_turbo_cookies_to_mirror(&src_ud_clone, &sub_clone, &mirror_clone)
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -832,8 +862,32 @@ fn cdp_probe_expression_for(provider_id: &str) -> &'static str {
           }
           return JSON.stringify({ domText: document.body ? document.body.innerText.slice(0, 3500) : '' });
         })()"#,
+        "claude-web" => r#"(async () => {
+          try {
+            const r = await fetch('/api/organizations', { credentials: 'include' });
+            if (r.ok) {
+              const orgs = await r.json();
+              const id = Array.isArray(orgs) && orgs[0] && (orgs[0].uuid || orgs[0].id);
+              if (id) {
+                const u = await fetch('/api/organizations/' + id + '/usage', { credentials: 'include' }).catch(() => null);
+                if (u && u.ok) return JSON.stringify(await u.json());
+              }
+            }
+          } catch (_) {}
+          return JSON.stringify({ url: location.href, domText: document.body ? document.body.innerText.slice(0, 12000) : '' });
+        })()"#,
         "volcengine-coding" | "aliyun-coding" => {
-            r#"JSON.stringify({ url: location.href, domText: document.body ? document.body.innerText.slice(0, 4500) : '' })"#
+            r#"(() => {
+              let txt = document.body ? document.body.innerText : '';
+              try {
+                for (const f of document.querySelectorAll('iframe')) {
+                  if (f.contentDocument && f.contentDocument.body) {
+                    txt += '\n' + f.contentDocument.body.innerText;
+                  }
+                }
+              } catch (_) {}
+              return JSON.stringify({ url: location.href, domText: txt.slice(0, 20000) });
+            })()"#
         }
         _ => "''",
     }
@@ -928,6 +982,7 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
   "host_permissions": [
     "http://127.0.0.1:19321/*",
     "https://chatgpt.com/*",
+    "https://claude.ai/*",
     "https://grok.com/*",
     "https://muse.ai/*",
     "https://app.muse.ai/*",
@@ -941,6 +996,7 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
     {
       "matches": [
         "https://chatgpt.com/*",
+        "https://claude.ai/*",
         "https://grok.com/*",
         "https://muse.ai/*",
         "https://app.muse.ai/*",
@@ -1003,11 +1059,14 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
     const host = location.hostname;
     try {
       if (host.includes("volcengine.com")) {
-        const domText = document.body ? document.body.innerText.slice(0, 4500) : "";
+        const domText = document.body ? document.body.innerText.slice(0, 20000) : "";
         if (domText.length > 40) push("volcengine-coding", "火山方舟 Coding Plan", { url: location.href, domText });
       } else if (host.includes("aliyun.com")) {
-        const domText = document.body ? document.body.innerText.slice(0, 4500) : "";
+        const domText = document.body ? document.body.innerText.slice(0, 20000) : "";
         if (domText.length > 40) push("aliyun-coding", "阿里云百炼 Coding Plan", { url: location.href, domText });
+      } else if (host.includes("claude.ai")) {
+        const domText = document.body ? document.body.innerText.slice(0, 15000) : "";
+        if (domText.length > 40) push("claude-web", "Claude Web", { url: location.href, domText });
       } else if (host.includes("chatgpt.com")) {
         const sResp = await fetch("/api/auth/session", { credentials: "include" }).catch(() => null);
         if (sResp && sResp.ok) {

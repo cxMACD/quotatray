@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   AccountType,
+  AutoUpdateMode,
   Config,
   CustomAccount,
   LangId,
@@ -27,9 +28,15 @@ export const DEFAULT_CONFIG: Config = {
   showCapsule: true,
   capsuleMinimized: false,
   capsuleSmartFocus: false,
+  capsuleEdgeSnap: true,
+  capsuleClickThrough: false,
+  capsuleAutoHideFullscreen: true,
   capsuleOrientation: "horizontal",
   capsuleGhost: true,
   hotkey: "Alt+Q",
+  autoUpdateMode: "silent",
+  notifyOnRecovery: true,
+  webhookUrl: null,
   enabledApps: ["antigravity"],
   autoDiscover: false,
   disabled: [],
@@ -40,16 +47,21 @@ export const DEFAULT_CONFIG: Config = {
   qoderToken: null,
   qoderRegion: "cn",
   codebuddyToken: null,
+  aliyunApiKey: null,
+  subscriptions: [],
   accounts: [],
 };
 
 const BUILTIN_CHANNELS: readonly [string, string, string][] = [
   ["antigravity", "Antigravity (反重力)", "Antigravity"],
   ["chatgpt-web", "ChatGPT & Dots (网页)", "ChatGPT & Dots (Web)"],
+  ["claude-web", "Claude 网页版 (claude.ai)", "Claude Web (claude.ai)"],
   ["grok-web", "Grok / Grok Bot (网页)", "Grok / Grok Bot (Web)"],
   ["muse-web", "Meta Muse (muse.ai)", "Meta Muse (muse.ai)"],
   ["aliyun-coding", "阿里云百炼 Coding Plan", "Alibaba Bailian Coding Plan"],
   ["volcengine-coding", "火山方舟 Coding Plan", "Volcengine Ark Coding Plan"],
+  ["glm-coding", "智谱 GLM Coding Plan", "Zhipu GLM Coding Plan"],
+  ["minimax-coding", "MiniMax Coding Plan", "MiniMax Coding Plan"],
   ["claude", "Claude Code", "Claude Code"],
   ["codex", "OpenAI Codex", "OpenAI Codex"],
   ["trae", "Trae / Trae CN", "Trae / Trae CN"],
@@ -57,9 +69,13 @@ const BUILTIN_CHANNELS: readonly [string, string, string][] = [
   ["zcode", "智谱 ZCode", "Zhipu ZCode"],
   ["codebuddy", "WorkBuddy / CodeBuddy", "WorkBuddy / CodeBuddy"],
   ["cursor", "Cursor", "Cursor"],
+  ["windsurf", "Windsurf (Codeium)", "Windsurf (Codeium)"],
   ["copilot", "GitHub Copilot", "GitHub Copilot"],
   ["gemini", "Gemini CLI", "Gemini CLI"],
   ["kimi-code", "Kimi Code", "Kimi Code"],
+  ["deepseek", "DeepSeek 开放平台", "DeepSeek Platform"],
+  ["siliconflow", "硅基流动 SiliconFlow", "SiliconFlow"],
+  ["openrouter", "OpenRouter", "OpenRouter"],
 ];
 
 const ACCOUNT_TYPES: { value: AccountType; zh: string; en: string; needsBase: boolean; placeholder?: string }[] = [
@@ -135,6 +151,8 @@ export function Settings({
   );
   const [mcpBusy, setMcpBusy] = useState<string | null>(null);
   const [mcpMsg, setMcpMsg] = useState<string | null>(null);
+  const [testingWebhook, setTestingWebhook] = useState(false);
+  const [webhookMsg, setWebhookMsg] = useState<string | null>(null);
 
   const lang = resolveLang(cfg.lang);
   const isEn = lang === "en";
@@ -180,10 +198,38 @@ export function Settings({
   };
 
   const addPreset = (type: AccountType) => {
+    const sameCount = cfg.accounts.filter((a) => a.type === type).length + 1;
+    const defaultAlias = sameCount >= 2 ? `#${sameCount}` : null;
     setCfg({
       ...cfg,
-      accounts: [...cfg.accounts, { type }],
+      accounts: [...cfg.accounts, { type, name: defaultAlias }],
     });
+  };
+
+  const handleTestWebhook = async () => {
+    const u = (cfg.webhookUrl ?? "").trim();
+    if (!u) {
+      setError(isEn ? "Enter a Webhook URL first" : "请先输入 Webhook 推送地址");
+      return;
+    }
+    setTestingWebhook(true);
+    setWebhookMsg(null);
+    setError(null);
+    if (demo) {
+      setWebhookMsg(isEn ? "✓ Test push sent" : "✓ 测试推送已成功发出");
+      setTestingWebhook(false);
+      return;
+    }
+    try {
+      await invoke("test_webhook", { url: u });
+      setWebhookMsg(
+        isEn ? "✓ Test push delivered!" : "✓ 远程告警测试消息已送达（请在手机/群聊查收）",
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setTestingWebhook(false);
+    }
   };
 
   const toggleChannel = (id: string) => {
@@ -506,6 +552,46 @@ export function Settings({
                 : "智能聚焦模式（仅展开正在消耗或余量 <30% 应用，满额闲置折叠为 +N，移入展开）"}
             </span>
           </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={cfg.capsuleEdgeSnap ?? true}
+              onChange={(e) => setCfg({ ...cfg, capsuleEdgeSnap: e.target.checked })}
+            />
+            <span>
+              {isEn
+                ? "Magnetic Edge Auto-Hide (collapse to 8px glow bar at screen edges, hover to slide out)"
+                : "贴边磁吸自动隐藏（拖至屏幕左/右/上边缘自动缩为 8px 呼吸灯条，鼠标移入丝滑滑出）"}
+            </span>
+          </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.capsuleClickThrough)}
+              onChange={(e) => {
+                const val = e.target.checked;
+                setCfg({ ...cfg, capsuleClickThrough: val });
+                if (!demo) invoke("set_capsule_click_through", { enabled: val }).catch(() => {});
+              }}
+            />
+            <span>
+              {isEn
+                ? "Click-Through HUD Lock (mouse clicks pass through; unlock anytime in Tray menu)"
+                : "鼠标穿透锁定 HUD（鼠标点击直接穿透到底层代码/网页，托盘右键可随时解锁）"}
+            </span>
+          </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={cfg.capsuleAutoHideFullscreen ?? true}
+              onChange={(e) => setCfg({ ...cfg, capsuleAutoHideFullscreen: e.target.checked })}
+            />
+            <span>
+              {isEn
+                ? "Fullscreen Do-Not-Disturb (auto-hide during fullscreen games, videos & slides)"
+                : "全屏游戏 / 会议演示 / 视频时自动隐身免打扰"}
+            </span>
+          </label>
           <div className="mode-row">
             <span>{isEn ? "Orientation" : "排列方向"}</span>
             <div className="seg-pair">
@@ -566,19 +652,52 @@ export function Settings({
         </section>
 
         <section className="s-group">
-          <div className="s-title">{isEn ? "Coding Plans & API Balances" : "Coding Plan 与 API 余额"}</div>
+          <div className="s-title">
+            {isEn
+              ? "Coding Plans, Multi-Account & Rate-Limit Probe"
+              : "Coding Plan、同平台多账号并排与 API 限流直测"}
+          </div>
+          <div className="token-item">
+            <span>
+              {isEn
+                ? "Alibaba Bailian Coding Plan API Key (Live HTTP 429 Rate-Limit Probe)"
+                : "阿里云百炼 Coding Plan API Key（实时 HTTP 429 限流探针 · DPAPI 加密）"}
+            </span>
+            <input
+              type="password"
+              placeholder={
+                isEn
+                  ? "Paste sk-sp-... or DashScope API Key to detect rate-limiting instantly"
+                  : "填入百炼 Coding Plan Key (sk-sp-...)，一旦被限流立即秒变红色 0% 告警"
+              }
+              value={cfg.aliyunApiKey ?? ""}
+              onChange={(e) => setCfg({ ...cfg, aliyunApiKey: e.target.value || null })}
+            />
+          </div>
+          <div className="mcp-desc">
+            {isEn
+              ? "Click any + button multiple times to monitor multiple accounts of the same platform side-by-side:"
+              : "支持同平台多账号并排监控（多次点击下方 + 即可添加第 2、第 3 个同平台账号并独立挂在胶囊条）："}
+          </div>
           <div className="preset-chips">
+            <button type="button" className="chip-add" onClick={() => addPreset("aliyun")}>
+              {isEn ? "+ Bailian" : "+ 阿里云百炼"}
+            </button>
+            <button type="button" className="chip-add" onClick={() => addPreset("volcengine")}>
+              {isEn ? "+ Volcengine" : "+ 火山方舟"}
+            </button>
             <button type="button" className="chip-add" onClick={() => addPreset("glm")}>
               {isEn ? "+ Zhipu GLM" : "+ 智谱 GLM"}
             </button>
             <button type="button" className="chip-add" onClick={() => addPreset("minimax")}>+ MiniMax</button>
             <button type="button" className="chip-add" onClick={() => addPreset("kimi-code")}>+ Kimi Code</button>
-            <button type="button" className="chip-add" onClick={() => addPreset("newapi")}>
-              {isEn ? "+ Relay" : "+ 中转站"}
-            </button>
             <button type="button" className="chip-add" onClick={() => addPreset("deepseek")}>+ DeepSeek</button>
             <button type="button" className="chip-add" onClick={() => addPreset("siliconflow")}>
               {isEn ? "+ SiliconFlow" : "+ 硅基流动"}
+            </button>
+            <button type="button" className="chip-add" onClick={() => addPreset("openrouter")}>+ OpenRouter</button>
+            <button type="button" className="chip-add" onClick={() => addPreset("newapi")}>
+              {isEn ? "+ Relay" : "+ 中转站"}
             </button>
           </div>
 
@@ -811,6 +930,18 @@ export function Settings({
                 : "智能自适应变频轮询（活跃掉血时 60s 加密追踪，长期闲置自动降频省电）"}
             </span>
           </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={cfg.notifyOnRecovery ?? true}
+              onChange={(e) => setCfg({ ...cfg, notifyOnRecovery: e.target.checked })}
+            />
+            <span>
+              {isEn
+                ? "Rate-Limit Unblock Alarm (instant notification the moment an exhausted pool recovers)"
+                : "限流解封回血闹钟（被限流/耗尽的额度窗口恢复可用时第一时间弹出回血提醒）"}
+            </span>
+          </label>
           <label className="hotkey-row">
             <span>{isEn ? "Global Hotkey" : "呼出热键"}</span>
             <input
@@ -819,6 +950,30 @@ export function Settings({
               onChange={(e) => setCfg({ ...cfg, hotkey: e.target.value })}
             />
           </label>
+          <div className="token-item">
+            <span>
+              {isEn
+                ? "Remote Rate-Limit Webhook (Feishu / DingTalk / WeCom / Bark / Discord / Slack)"
+                : "远程挂机限流告警 Webhook（支持飞书 / 钉钉 / 企微 / Bark / Slack / Discord）"}
+            </span>
+            <div className="webhook-row">
+              <input
+                type="url"
+                placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                value={cfg.webhookUrl ?? ""}
+                onChange={(e) => setCfg({ ...cfg, webhookUrl: e.target.value || null })}
+              />
+              <button
+                type="button"
+                className="btn-secondary compact-btn"
+                onClick={handleTestWebhook}
+                disabled={testingWebhook}
+              >
+                {testingWebhook ? "…" : (isEn ? "Test" : "测试推送")}
+              </button>
+            </div>
+            {webhookMsg && <div className="update-ok">{webhookMsg}</div>}
+          </div>
         </section>
 
         <section className="s-group">
@@ -881,8 +1036,27 @@ export function Settings({
                 : `本地凭据保险箱：${updateInfo?.securityVault ?? "Windows DPAPI"} 系统级加密落盘已启用`}
             </span>
           </div>
+          <div className="mode-row">
+            <span>{isEn ? "Auto-Update Policy" : "自动更新策略（每 6 小时巡检）"}</span>
+            <select
+              value={cfg.autoUpdateMode ?? "silent"}
+              onChange={(e) =>
+                setCfg({ ...cfg, autoUpdateMode: e.target.value as AutoUpdateMode })
+              }
+            >
+              <option value="silent">
+                {isEn ? "Silent Hot-Update (SHA-256 Verified)" : "全自动静默热更新（强制 SHA-256）"}
+              </option>
+              <option value="notify">
+                {isEn ? "Notify Only" : "仅通知新版本（手动确认）"}
+              </option>
+              <option value="off">
+                {isEn ? "Off (Manual Only)" : "关闭后台自动检查"}
+              </option>
+            </select>
+          </div>
           <div className="update-row">
-            <span className="ver-label">QuotaTray v{updateInfo?.currentVersion ?? "1.0.0"} · MIT</span>
+            <span className="ver-label">QuotaTray v{updateInfo?.currentVersion ?? "1.3.0"} · MIT</span>
             <button
               type="button"
               className="btn-secondary compact-btn"

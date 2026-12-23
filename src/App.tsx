@@ -15,6 +15,7 @@ import { representativeUsedPercent } from "./pace";
 import { ProviderCard } from "./ProviderCard";
 import { DEFAULT_CONFIG, Settings } from "./Settings";
 import { AppPicker } from "./AppPicker";
+import { LedgerView } from "./LedgerView";
 import { MiniCapsule } from "./MiniCapsule";
 import { DEMO_ENABLED_APPS, demoSnapshots } from "./demo";
 import { I18N, resolveLang } from "./i18n";
@@ -145,7 +146,7 @@ function deriveLocalAdvisorTips(
 export default function App() {
   const [snaps, setSnaps] = useState<ProviderSnapshot[]>(demo ? demoSnapshots() : []);
   const [loading, setLoading] = useState(!demo);
-  const [viewMode, setViewMode] = useState<"list" | "picker" | "settings">("list");
+  const [viewMode, setViewMode] = useState<"list" | "picker" | "ledger" | "settings">("list");
   const [config, setConfig] = useState<Config>({
     ...DEFAULT_CONFIG,
     enabledApps: urlApps
@@ -257,6 +258,10 @@ export default function App() {
       applyTheme(e.payload.theme);
     });
 
+    const unUpd = listen<string>("update-available", (e) => {
+      setAvailableUpdate(e.payload);
+    });
+
     const updTimer = setTimeout(() => {
       invoke<UpdateInfo>("check_update")
         .then((info) => {
@@ -270,6 +275,7 @@ export default function App() {
       unQuota.then((f) => f());
       unAdv.then((f) => f());
       unCfg.then((f) => f());
+      unUpd.then((f) => f());
     };
   }, []);
 
@@ -441,6 +447,19 @@ export default function App() {
           >
             {isEn ? "+ Apps" : "+ 应用"}
           </button>
+          <button
+            type="button"
+            className={`mode-pill apps-pill ${viewMode === "ledger" ? "active" : ""}`}
+            onClick={() => setViewMode(viewMode === "ledger" ? "list" : "ledger")}
+            title={
+              isEn
+                ? "7-day burn ledger, subscription ROI audit & PNG share card"
+                : "查看 24h/7d 消耗复盘曲线、订阅回本体检与一键导出脱敏装备卡"
+            }
+            aria-label="额度复盘与体检"
+          >
+            {isEn ? "ROI" : "复盘"}
+          </button>
           {availableUpdate && (
             <button
               type="button"
@@ -567,6 +586,14 @@ export default function App() {
           }}
           onOpenSettings={() => setViewMode("settings")}
           onDone={() => setViewMode("list")}
+        />
+      ) : viewMode === "ledger" ? (
+        <LedgerView
+          snaps={visibleCards}
+          config={config}
+          demo={demo}
+          onSaveConfig={persistConfig}
+          onBack={() => setViewMode("list")}
         />
       ) : viewMode === "settings" ? (
         <Settings

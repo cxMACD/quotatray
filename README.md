@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 [![Platform: Windows & macOS](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0078d4.svg)](#installation)
-[![Release: v1.1.0](https://img.shields.io/badge/Release-v1.1.0-10b981.svg)](CHANGELOG.md)
+[![Release: v1.3.0](https://img.shields.io/badge/Release-v1.3.0-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 [![Bug Feedback](https://img.shields.io/badge/Bug%20Feedback-342175320%40qq.com-ec4899.svg)](mailto:342175320@qq.com)
 
@@ -30,13 +30,13 @@
 
 ---
 
-## ✨ Key Highlights (v1.1.0)
+## ✨ Key Highlights (v1.3.0)
 
-- **Pure Whitelist Mode (`+ Apps`) & Zero-Gap Dock Strip**: Defaults cleanly to `Antigravity` only — zero unsolicited local gateway ports or empty cards. Check the exact apps you use in **`+ Apps`**, and only those appear in the panel & desktop dock bar; unchecking removes them with **0px empty space**.
-- **Zero-Window Silent Browser Session Sync**: Automatically reads your existing logged-in browser credentials in the background (`--headless=new` + read-only shadow snapshot) for **ChatGPT & Dots**, **Grok / Grok Bot**, **Meta Muse**, and **Volcengine Ark Coding Plan** without popping up new browser windows.
-- **Cycle-Reset Progress Bars vs. Pure Remaining Credits**: Only time-resetting quotas (`5h`, `24h`, `weekly`, `monthly`) render percentage bars, Pace Ticks, and reset countdowns; **Credits / Points platforms** (`Qoder`, `Trae`, `WorkBuddy`, `OpenRouter`, prepaid packs) cleanly show **remaining points/balance only** (e.g. `1610 pts`, `$37.50`).
-- **Smart Multi-Pool Priority & Anti-Spam Alerts**: When an independent sub-pool in Antigravity (e.g. `Claude & GPT`) reaches 0%, the desktop dock bar automatically tracks your remaining usable pool (`Gemini`) instead of sticking at `0%`; persisted `alerts-state.json` guarantees at most **1 alert per reset cycle**.
-- **5 Crafted Frosted-Glass & Minimal Skins + Instant Trilingual Docs**: `Obsidian Glass`, `Frost Glass`, `Antigravity Dark`, `Claude Light`, `Claude Dark` + Coding Ghost Dodge (`24%` hover opacity).
+- **Silent SHA-256 Hot-Update (`1A + 2A + 3A`)**: Built-in background auto-updater (45s after launch + every 6 hours) with mandatory pure-Rust FIPS 180-4 `SHA256SUMS.txt` verification, dual-mode in-place `.exe` hot-swap for portable users (preserving Windows Run & MCP paths) and `/S` silent upgrade for NSIS users.
+- **Direct Official Real-Time Loopback RPC & Rate-Limit Truth (`4A`)**: Connects directly to Antigravity's local `LanguageServer` (`RetrieveUserQuotaSummary`) for `<15ms` zero-drift official quotas, pairs multi-browser (`Turbo`, `ego-browser`, `Chrome`, `Edge`) multi-profile console syncing with a live Alibaba Bailian `HTTP 429` rate-limit probe, and enforces a 2-hour TTL staleness circuit breaker so expired caches never fake full quota.
+- **7-Day Usage Ledger, Subscription ROI Audit & Desensitized Share Card (`6A + 10A + 11A`)**: Local 24h / 7d burn trend curves, 7-day rate-limit counter, automatic subscription value grading (`High ROI` / `Healthy` / `Underused`), multi-account side-by-side monitoring, remote Webhook alerts (Feishu / DingTalk / WeCom / Bark / Discord / Slack), and 1-click Retina desensitized PNG equipment share card.
+- **Zero-White-Border Win11 Glass, Magnetic Edge Auto-Hide & Click-Through HUD (`9A` + `8A`)**: Native Win32 `DwmSetWindowAttribute` frameless glass with zero DWM white halo, magnetic `8px` screen-edge auto-hide sliver, OS-level click-through transparent HUD lock, fullscreen game/presentation auto-hide, and instant rate-limit unblock recovery alarms.
+- **23+ Built-In AI Channels (`7A`)**: Expanded first-class support for **Claude Web (`claude.ai`)**, **Windsurf**, **Zhipu GLM Coding Plan**, **MiniMax Coding Plan**, **DeepSeek**, **SiliconFlow**, **OpenRouter**, **Antigravity**, **ChatGPT & Dots**, **Grok**, **Meta Muse**, **Alibaba Bailian**, **Volcengine Ark**, **Claude Code**, **Codex**, **Cursor**, **Copilot**, **Gemini CLI**, **Trae**, **Qoder**, **WorkBuddy**, **ZCode**, and **Kimi Code** — plus built-in local `quotatray mcp` stdio server.
 
 ## Supported Providers (20+ Channels)
 
@@ -68,11 +68,11 @@ Download the latest release from [**GitHub Releases**](../../releases/latest):
 
 | Package | Platform | Recommended For |
 |---|---|---|
-| `QuotaTray_1.1.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | Standard Windows desktop installation (NSIS) |
-| `QuotaTray_1.1.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | Zero-install portable single `.exe` |
-| `QuotaTray_1.1.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | Enterprise / GPO MSI deployment |
-| `QuotaTray_1.1.0_aarch64.dmg` | macOS Apple Silicon (M1–M4) | macOS Menu Bar & Dock Strip installer |
-| `QuotaTray_1.1.0_x64.dmg` | macOS Intel (`x86_64`) | macOS Intel Menu Bar installer |
+| `QuotaTray_1.3.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | Standard Windows desktop installation (NSIS) |
+| `QuotaTray_1.3.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | Zero-install portable single `.exe` |
+| `QuotaTray_1.3.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | Enterprise / GPO MSI deployment |
+| `QuotaTray_1.3.0_aarch64.dmg` | macOS Apple Silicon (M1–M4) | macOS Menu Bar & Dock Strip installer |
+| `QuotaTray_1.3.0_x64.dmg` | macOS Intel (`x86_64`) | macOS Intel Menu Bar installer |
 
 > Press **`Alt+Q`** anytime to summon or hide the frosted-glass quota popover.
 

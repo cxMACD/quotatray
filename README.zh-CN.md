@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 [![Platform: Windows & macOS](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0078d4.svg)](#安装与下载)
-[![Release: v1.1.0](https://img.shields.io/badge/Release-v1.1.0-10b981.svg)](CHANGELOG.md)
+[![Release: v1.3.0](https://img.shields.io/badge/Release-v1.3.0-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 [![Bug 反馈邮箱](https://img.shields.io/badge/Bug%20%E5%8F%8D%E9%A6%88-342175320%40qq.com-ec4899.svg)](mailto:342175320@qq.com)
 
@@ -15,13 +15,13 @@
 
 ![QuotaTray v1.1 截图](docs/screenshot.png)
 
-## v1.1 核心亮点
+## v1.3 核心亮点
 
-- **1. 纯净白名单自选模式（`+ 应用`）与零留空标签栏**：默认仅显示 **Antigravity**，告别未配置的本地端口与无效卡片刷屏；在 **`+ 应用`** 中勾选哪几个平台，主面板与桌面标签栏就 1:1 显示哪几个，取消勾选即彻底移除、**0 像素留空**。
-- **2. 后台无窗口静默调取浏览器现有登录态**：无需重复打开空白新网页重登，自动在后台只读调取本机浏览器（如 Turbo 浏览器）已登录的 **火山方舟 Coding Plan**、**ChatGPT & Dots**、**Grok / Grok Bot**、**Meta Muse** 现有凭证完成无感同步。
-- **3. 周期重置进度条 vs 积分类纯余量严格分离**：仅对 `5h` / `周` / `月` 等时间重置型额度绘制百分比进度条与 Pace Tick 时间刻度；**积分类与余额类平台**（Qoder、Trae、WorkBuddy、积分包、API 余额）**不显示百分比条，仅清晰显示剩余多少积分或余额**（如 `1610 积分`）。
-- **4. 多池智能切换 & 持久化单次提醒**：当 Antigravity 中某一独立子池（如 `Claude & GPT`）耗尽而另一池（如 `Gemini`）仍有余量时，桌面标签栏自动切换展示可用池剩余额度；告警状态落盘持久化（`alerts-state.json`），同一重置周期最多提醒 1 次，绝不每 5 分钟重复弹窗。
-- **5. 真透明毛玻璃五套皮肤 + 横竖双形态编码幽灵避让**：内置暗晶毛玻璃、白霜毛玻璃、反重力深色、Claude 暖白、Claude 暖黑五套皮肤，支持中英界面 0ms 瞬切、横竖一键翻转及鼠标移入 `24%` 半透明避让代码。
+- **1. 全自动静默原地热更新（`SHA-256` 强制校验）**：启动 45 秒首检 + 每 6 小时后台巡检，智能识别绿色单文件版（原地原子替换 `.exe`，保持注册表开机自启与 MCP 路径不变）与安装版（`NSIS /S` 静默升级）。
+- **2. 零误差官方回环直连 & 阿里云百炼三重限流真值引擎**：Antigravity 直连本机 `LanguageServer` 官方实时接口（`<15ms`）；打通 `Turbo` / `ego-browser` / `Chrome` / `Edge` 多配置目录同步，新增百炼 Coding Plan `HTTP 429` 实时限流探针与 2 小时过期缓存诚实熔断，绝不拿旧缓存冒充满额。
+- **3. 7 天消耗复盘账本、订阅回本体检 & 脱敏装备分享卡**：内置 `24h / 7d` 消耗曲线、被限流次数统计、包月性价比体检评级（`高负载超值` / `利用率健康` / `轻度吃灰`）、同平台多账号并排监控、限流解封回血闹钟、远程飞书/钉钉/企微/Bark Webhook 挂机推送，以及一键生成高清脱敏 PNG 装备分享图。
+- **4. Win11 原生零白边毛玻璃、贴边磁吸隐藏 & 鼠标穿透 HUD**：通过 Win32 `DwmSetWindowAttribute` 彻底消除透明圆角/圆球系统白框；支持拖至屏幕边缘自动缩为 `8px` 呼吸灯条、鼠标点击穿透锁定 HUD、全屏游戏/演示自动隐身免打扰。
+- **5. 23+ 国内外主流 AI 渠道一等公民覆盖 + 内置本地 MCP Server**：全面覆盖 Antigravity、阿里云百炼、火山方舟、Claude Code / 网页版、Codex、ChatGPT & Dots、Grok、Meta Muse、智谱 GLM / ZCode、MiniMax、Kimi Code、Windsurf、Cursor、Qoder、Trae、WorkBuddy、DeepSeek、硅基流动、OpenRouter 等，并支持 `quotatray mcp` 一键接入 AI 编程工具。
 
 ## 支持的 20+ 类额度与余额渠道
 
@@ -42,11 +42,11 @@
 
 | 安装包格式 | 平台架构 | 适用场景 |
 |---|---|---|
-| `QuotaTray_1.1.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 标准向导安装版（推荐 Windows 日常使用） |
-| `QuotaTray_1.1.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | 免安装绿色单文件便携版（解压即用） |
-| `QuotaTray_1.1.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 企业级 MSI 部署安装包 |
-| `QuotaTray_1.1.0_aarch64.dmg` | macOS Apple Silicon (M1~M4) | macOS 顶部菜单栏毛玻璃版（Apple 芯片） |
-| `QuotaTray_1.1.0_x64.dmg` | macOS Intel (`x86_64`) | macOS 顶部菜单栏毛玻璃版（Intel 芯片） |
+| `QuotaTray_1.3.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 标准向导安装版（推荐 Windows 日常使用） |
+| `QuotaTray_1.3.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | 免安装绿色单文件便携版（解压即用） |
+| `QuotaTray_1.3.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 企业级 MSI 部署安装包 |
+| `QuotaTray_1.3.0_aarch64.dmg` | macOS Apple Silicon (M1~M4) | macOS 顶部菜单栏毛玻璃版（Apple 芯片） |
+| `QuotaTray_1.3.0_x64.dmg` | macOS Intel (`x86_64`) | macOS 顶部菜单栏毛玻璃版（Intel 芯片） |
 
 ## 桌面 + 命令行双模
 

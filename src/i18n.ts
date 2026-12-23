@@ -60,6 +60,17 @@ const EXACT_LABELS_EN: Record<string, string> = {
   "每周共享池 (Grok & Bot)": "Weekly Pool (Grok & Bot)",
   "每周 Token 额度": "Weekly Tokens",
   "深度推理 / Grok Bot": "Reasoning / Grok Bot",
+  "Claude 网页版": "Claude Web",
+  "5 小时限流窗口": "5h Rate-Limit Window",
+  "5 小时对话窗口": "5h Chat Window",
+  "5 小时会话窗口": "5h Session Window",
+  "每周总额度": "Weekly Limit",
+  "已触发限流": "Rate-Limited",
+  "API 已触发限流 (HTTP 429)": "Rate-Limited (HTTP 429)",
+  "5h 突发窗口已触发限流": "5h Burst Rate-Limited",
+  "在线正常 · 未限流": "Online · Not Rate-Limited",
+  "限流状态": "Throttle Status",
+  "剩余 Prompt 积分": "Prompt Credits Left",
 };
 
 /**
@@ -76,6 +87,7 @@ export function localizeBackendText(text: string | null | undefined, lang: Resol
   out = out.replace(/^可用余额\s*(.+)$/, "Balance $1");
   out = out.replace(/·\s*在线网关/g, "· Local Gateway");
   out = out.replace(/·\s*缓存于\s*(\d+)天前/g, "· Cached $1d ago");
+  out = out.replace(/·\s*缓存于\s*(\d+)分钟前/g, "· Cached $1m ago");
   out = out.replace(/Free 账号/g, "Free Account");
   out = out.replace(/^剩余\s*([\d.,]+)\s*\/\s*([\d.,]+)$/, "$1 / $2 left");
   out = out.replace(/^已用\s*([\d.,]+)\s*\/\s*([\d.,]+)$/, "$1 / $2 used");

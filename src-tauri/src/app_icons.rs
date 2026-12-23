@@ -196,6 +196,9 @@ fn load_platform_icons() -> HashMap<String, String> {
         if stem == "cursor" {
             return Some("cursor");
         }
+        if stem.starts_with("windsurf") && !stem.contains("uninstall") {
+            return Some("windsurf");
+        }
         None
     }
 
@@ -371,10 +374,18 @@ fn render_shell_icon_rgba(path: &std::path::Path, size: i32) -> Option<Vec<u8>> 
                 if a > 0 {
                     any_visible = true;
                 }
-                out[i * 4] = r;
-                out[i * 4 + 1] = g;
-                out[i * 4 + 2] = b;
-                out[i * 4 + 3] = a;
+                // Strip Win32 GDI premultiplied white-matte fringe on translucent icon edges
+                if a > 0 && a < 185 && r > 236 && g > 236 && b > 236 {
+                    out[i * 4] = 0;
+                    out[i * 4 + 1] = 0;
+                    out[i * 4 + 2] = 0;
+                    out[i * 4 + 3] = 0;
+                } else {
+                    out[i * 4] = r;
+                    out[i * 4 + 1] = g;
+                    out[i * 4 + 2] = b;
+                    out[i * 4 + 3] = a;
+                }
             }
             // Fallback for legacy 24-bit icons whose alpha channel was left 0 by GDI
             if !any_visible {

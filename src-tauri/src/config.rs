@@ -31,11 +31,23 @@ pub struct Config {
     pub capsule_orientation: String,
     /// Fade dock capsule to ghost opacity on mouse hover so it never blocks coding.
     pub capsule_ghost: bool,
+    /// Magnetic edge auto-hide (`9A`): collapse dock capsule into a thin breathing bar when dragged near screen edges.
+    pub capsule_edge_snap: bool,
+    /// Click-through HUD mode (`9A`): pass all mouse clicks through the floating capsule to windows underneath.
+    pub capsule_click_through: bool,
+    /// Automatically hide the floating capsule during fullscreen games, videos, or presentations (`9A`).
+    pub capsule_auto_hide_fullscreen: bool,
     /// Optional remembered physical screen coordinates of the dragged desktop dock strip.
     pub capsule_x: Option<i32>,
     pub capsule_y: Option<i32>,
     /// Global shortcut to toggle the tray popover.
     pub hotkey: String,
+    /// Automatic update mode (`1A`): "silent" (default) | "download" | "notify" | "off"
+    pub auto_update_mode: String,
+    /// Fire an immediate recovery notification as soon as a rate-limited/exhausted pool unlocks (`8A`).
+    pub notify_on_recovery: bool,
+    /// Optional remote webhook URL (Feishu / DingTalk / WeCom / Bark / Telegram / generic JSON) for rate-limit alerts (`11A`).
+    pub webhook_url: Option<String>,
     /// Whitelist of provider IDs explicitly chosen by the user to display in the panel & dock bar.
     /// Defaults to `["antigravity"]` so zero unconfigured ports or empty cards clutter the UI.
     pub enabled_apps: Vec<String>,
@@ -45,7 +57,7 @@ pub struct Config {
     pub disabled: Vec<String>,
     /// Provider IDs hidden specifically from the desktop dock/tab bar (capsule) while still monitored in the main panel.
     pub capsule_hidden: Vec<String>,
-    /// Optional pasted tokens for IDEs that encrypt local state DBs.
+    /// Optional pasted tokens for IDEs & Coding Plans (all sealed on disk with OS DPAPI).
     pub cursor_token: Option<String>,
     pub trae_token: Option<String>,
     /// "cn" (api.trae.com.cn) or "global" (api.trae.ai)
@@ -54,6 +66,11 @@ pub struct Config {
     /// "cn" (qoder.com.cn) or "global" (qoder.com)
     pub qoder_region: String,
     pub codebuddy_token: Option<String>,
+    /// Optional Alibaba Cloud Bailian Coding Plan API Key for `4A` live `429` rate-limit probe.
+    pub aliyun_api_key: Option<String>,
+    /// Optional per-provider subscription cost & renewal metadata (`10A`).
+    #[serde(default)]
+    pub subscriptions: Vec<SubscriptionMeta>,
     /// Coding Plan & API Balance accounts (backwards-compatible with v0.1 `balances`).
     #[serde(alias = "balances")]
     pub accounts: Vec<CustomAccount>,
@@ -76,9 +93,15 @@ impl Default for Config {
             capsule_smart_focus: false,
             capsule_orientation: "horizontal".into(),
             capsule_ghost: true,
+            capsule_edge_snap: true,
+            capsule_click_through: false,
+            capsule_auto_hide_fullscreen: true,
             capsule_x: None,
             capsule_y: None,
             hotkey: "Alt+Q".into(),
+            auto_update_mode: "silent".into(),
+            notify_on_recovery: true,
+            webhook_url: None,
             enabled_apps: vec!["antigravity".into()],
             auto_discover: false,
             disabled: vec![],
@@ -89,9 +112,27 @@ impl Default for Config {
             qoder_token: None,
             qoder_region: "cn".into(),
             codebuddy_token: None,
+            aliyun_api_key: None,
+            subscriptions: vec![],
             accounts: vec![],
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionMeta {
+    pub provider_id: String,
+    #[serde(default)]
+    pub monthly_price: Option<f64>,
+    #[serde(default = "default_currency")]
+    pub currency: String,
+    #[serde(default)]
+    pub renewal_day: Option<u8>,
+}
+
+fn default_currency() -> String {
+    "CNY".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -175,6 +216,8 @@ pub fn load_from(path: &Path) -> Result<Config, String> {
     unseal_slot(&mut cfg.trae_token)?;
     unseal_slot(&mut cfg.qoder_token)?;
     unseal_slot(&mut cfg.codebuddy_token)?;
+    unseal_slot(&mut cfg.aliyun_api_key)?;
+    unseal_slot(&mut cfg.webhook_url)?;
     for acc in &mut cfg.accounts {
         unseal_slot(&mut acc.api_key)?;
     }
@@ -205,6 +248,12 @@ pub fn parse(text: &str) -> Result<Config, serde_json::Error> {
     }
     if !matches!(cfg.lang.as_str(), "zh" | "en" | "system") {
         cfg.lang = "zh".into();
+    }
+    if !matches!(
+        cfg.auto_update_mode.as_str(),
+        "silent" | "download" | "notify" | "off"
+    ) {
+        cfg.auto_update_mode = "silent".into();
     }
     Ok(cfg)
 }
@@ -242,6 +291,8 @@ pub fn save_to(path: &Path, cfg: &Config) -> Result<(), String> {
     seal_slot(&mut disk_cfg.trae_token)?;
     seal_slot(&mut disk_cfg.qoder_token)?;
     seal_slot(&mut disk_cfg.codebuddy_token)?;
+    seal_slot(&mut disk_cfg.aliyun_api_key)?;
+    seal_slot(&mut disk_cfg.webhook_url)?;
     for acc in &mut disk_cfg.accounts {
         seal_slot(&mut acc.api_key)?;
     }

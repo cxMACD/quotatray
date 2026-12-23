@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 [![Platform: Windows & macOS](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0078d4.svg)](#インストールとダウンロード)
-[![Release: v1.1.0](https://img.shields.io/badge/Release-v1.1.0-10b981.svg)](CHANGELOG.md)
+[![Release: v1.3.0](https://img.shields.io/badge/Release-v1.3.0-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 [![バグ報告](https://img.shields.io/badge/Bug%20Feedback-342175320%40qq.com-ec4899.svg)](mailto:342175320@qq.com)
 
@@ -16,19 +16,18 @@
 
 ![QuotaTray v1.1 スクリーンショット](docs/screenshot.png)
 
-## ✨ v1.1 の主な特徴
+## ✨ v1.3 の主な特徴
 
-1. **ホワイトリスト選択モード（`+ Apps`）＆余白ゼロのドックバー**
-   - 初回起動時はシンプルに **Antigravity** のみを表示。未設定のアカウントやローカルポートで画面が散らかることはありません。タイトルバーの **`+ Apps`** でチェックを入れたアプリだけがパネルとデスクトップバーに 1:1 で表示され、チェックを外すと **0 ピクセルの空白も残さず**完全に消えます。
-2. **新規ウィンドウを開かないバックグラウンド無窓ブラウザ同期**
-   - 普段使っているブラウザ（Turbo ブラウザ等）の既存ログインセッションを読み取り専用スナップショットで再利用し、新しいブラウザ画面を開くことなくバックグラウンドで **ChatGPT & Dots**、**Grok / Grok Bot**、**Meta Muse**、**Volcengine Ark Coding Plan** の最新クォータを静かに同期します。
-3. **「周期リセット型プログレスバー」と「クレジット残数表示」の明確な分離**
-   - `5 時間` / `週間` / `月間` で自動リセットされるサブスクリプション枠のみ、パーセント進捗バー・Pace Tick（時間経過目安線）・リセットまでのカウントダウンを表示。
-   - **クレジット／ポイント／従量残高型プラットフォーム**（Qoder、Trae、WorkBuddy、OpenRouter、追加クレジットパック等）は不要なパーセントバーを表示せず、**残りポイント・残高の数値のみ**（例：`1610 pts`、`$37.50`）をすっきり表示します。
-4. **マルチプールのスマート優先表示＆通知スパム防止**
-   - Antigravity の独立モデルプール（例：`Claude & GPT` と `Gemini`）において片方が 0% になっても、デスクトップバーは自動的に**まだ利用可能なプールの残り枠**を表示し続けます。また通知履歴を `alerts-state.json` に永続化し、枠を使い切った際の繰り返し通知を防止します（1 リセット周期につき最大 1 回のみ通知）。
-5. **5 種類のすりガラス＆ミニマルスキン＋コーディング邪魔よけゴースト透過**
-   - `Obsidian Glass`、`Frost Glass`、`Antigravity Dark`、`Claude Light`、`Claude Dark` の 5 テーマを搭載。ドックバーは**横置き ⇔ 縦置き**のワンクリック切り替えと全画面ドラッグ移動に対応し、マウスを重ねると自動的に透明度 `24%` にフェードしてエディタ上のコードを隠しません。
+1. **SHA-256 検証付きフルオート・サイレント熱更新**
+   - 起動 45 秒後および 6 時間ごとに自動チェック。`SHA256SUMS.txt` を厳密検証した上で、ポータブル単一 `.exe` 版はその場でインプレース置換（自動起動レジストリや MCP パスを維持）、インストーラー版はサイレント更新を実行します。
+2. **公式リアルタイム RPC 直結＆レート制限の即時検知**
+   - Antigravity のローカル `LanguageServer` 公式 RPC (`RetrieveUserQuotaSummary`) に `<15ms` で直結。複数ブラウザ（`Turbo` / `ego-browser` / `Chrome` / `Edge`）のマルチプロファイル同期に加え、Alibaba Bailian の `HTTP 429` リアルタイム制限プローブと 2 時間キャッシュ期限切れ保護を搭載。
+3. **7 日間消費レビュー台帳・サブスク ROI 診断・PNG シェアカード**
+   - 24h / 7d 消費トレンド曲線、レート制限回数集計、サブスクリプション費用対効果ランク判定、同一サービスの複数アカウント並列監視、制限解除（回復）アラーム、Webhook リモート通知、ワンクリック匿名化 PNG シェアカード出力に対応。
+4. **Win11 白枠ゼロのすりガラス・画面端マグネット格納・マウス透過 HUD**
+   - Win32 DWM 属性制御により透明ウィンドウ外周の白枠を完全排除。画面端ドラッグ時の `8px` スリム格納、マウスクリック透過 HUD ロック、フルスクリーンゲーム／プレゼン中の自動非表示に対応。
+5. **23 種類以上の AI サービス標準対応＆ローカル MCP サーバー内蔵**
+   - Claude Web (`claude.ai`)、Windsurf、Zhipu GLM、MiniMax、DeepSeek、SiliconFlow、OpenRouter を含む 23+ チャネルと、`quotatray mcp` ローカル MCP サーバーを標準搭載。
 
 ## 対応サービス一覧（20+ チャネル）
 
@@ -58,11 +57,11 @@
 
 | パッケージ | 対応 OS / アーキテクチャ | 用途 |
 |---|---|---|
-| `QuotaTray_1.1.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 標準インストーラー版（NSIS・推奨） |
-| `QuotaTray_1.1.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | インストール不要のポータブル単一 `.exe` 版 |
-| `QuotaTray_1.1.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 法人・エンタープライズ展開向け MSI 版 |
-| `QuotaTray_1.1.0_aarch64.dmg` | macOS Apple Silicon (M1–M4) | macOS メニューバー＆ドックバー版（Apple Silicon） |
-| `QuotaTray_1.1.0_x64.dmg` | macOS Intel (`x86_64`) | macOS メニューバー版（Intel Mac） |
+| `QuotaTray_1.3.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 標準インストーラー版（NSIS・推奨） |
+| `QuotaTray_1.3.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | インストール不要のポータブル単一 `.exe` 版 |
+| `QuotaTray_1.3.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 法人・エンタープライズ展開向け MSI 版 |
+| `QuotaTray_1.3.0_aarch64.dmg` | macOS Apple Silicon (M1–M4) | macOS メニューバー＆ドックバー版（Apple Silicon） |
+| `QuotaTray_1.3.0_x64.dmg` | macOS Intel (`x86_64`) | macOS メニューバー版（Intel Mac） |
 
 > 起動後はいつでも **`Alt+Q`** ショートカットですりガラス調パネルを呼び出し・収納できます。
 

@@ -11,6 +11,8 @@ mod telemetry;
 mod tray;
 mod turbo_browser;
 mod updater;
+mod webhook;
+mod win_desktop;
 
 use model::{ProviderSnapshot, ProviderStatus};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -48,6 +50,7 @@ struct AppState {
     last_refresh_ms: AtomicI64,
     last_hide_ms: AtomicI64,
     last_headless_probe_ms: AtomicI64,
+    fullscreen_hidden: AtomicBool,
 }
 
 #[tauri::command]
@@ -89,7 +92,13 @@ async fn save_config(
         .map_err(|e| format!("保存配置任务异常: {e}"))??;
     state.pinned.store(cfg.pinned, Ordering::Relaxed);
     sync_autostart(&app, cfg.launch_at_login);
-    sync_capsule_window(&app, cfg.show_capsule, cfg.capsule_x, cfg.capsule_y);
+    sync_capsule_window(
+        &app,
+        cfg.show_capsule && !state.fullscreen_hidden.load(Ordering::Relaxed),
+        cfg.capsule_x,
+        cfg.capsule_y,
+        cfg.capsule_click_through,
+    );
     register_hotkey(&app, &cfg.hotkey);
     update_tray_menu(&app, cfg.is_en());
     let _ = app.emit("config-updated", &cfg);
@@ -180,10 +189,10 @@ fn start_capsule_drag(app: AppHandle) {
 }
 
 #[tauri::command]
-fn resize_capsule(app: AppHandle, state: State<'_, Arc<AppState>>, width: f64, height: f64) {
+fn resize_capsule(app: AppHandle, state: State<'_, Arc<AppState>>, width: f64, height: f64) -> String {
     if let Some(w) = app.get_webview_window("capsule") {
-        let cw = width.clamp(28.0, 980.0);
-        let ch = height.clamp(28.0, 900.0);
+        let cw = width.clamp(10.0, 980.0);
+        let ch = height.clamp(10.0, 900.0);
         let _ = w.set_size(Size::Logical(LogicalSize::new(cw, ch)));
 
         // Keep the capsule fully inside the monitor work area when flipping horizontal <-> vertical near edges.
@@ -208,8 +217,70 @@ fn resize_capsule(app: AppHandle, state: State<'_, Arc<AppState>>, width: f64, h
                     *g = Some((nx, ny));
                 }
             }
+            return compute_capsule_edge_zone(nx, ny, pw, area.position.x, area.position.y, area.size.width as i32);
         }
     }
+    "none".into()
+}
+
+fn compute_capsule_edge_zone(x: i32, y: i32, pw: i32, ax: i32, ay: i32, aw: i32) -> String {
+    if (x - ax).abs() <= 18 {
+        "left".into()
+    } else if ((ax + aw) - (x + pw)).abs() <= 18 {
+        "right".into()
+    } else if (y - ay).abs() <= 14 {
+        "top".into()
+    } else {
+        "none".into()
+    }
+}
+
+#[tauri::command]
+async fn get_ledger_report(
+    state: State<'_, Arc<AppState>>,
+) -> Result<telemetry::LedgerReport, String> {
+    let snaps = state.snaps.lock().await.clone();
+    let subs = config::load().map(|c| c.subscriptions).unwrap_or_default();
+    let report = state
+        .telemetry
+        .lock()
+        .await
+        .build_ledger_report(&snaps, &subs, model::now_ms());
+    Ok(report)
+}
+
+#[tauri::command]
+async fn test_webhook(state: State<'_, Arc<AppState>>, url: String) -> Result<(), String> {
+    let is_en = config::load().map(|c| c.is_en()).unwrap_or(false);
+    let (title, body) = if is_en {
+        (
+            "Webhook Connected",
+            "QuotaTray remote rate-limit & recovery push is active.",
+        )
+    } else {
+        (
+            "远程告警通道已连通",
+            "QuotaTray 挂机限流与回血解封推送测试成功！",
+        )
+    };
+    webhook::push_webhook(&state.ctx.http, &url, title, body).await
+}
+
+#[tauri::command]
+async fn set_capsule_click_through(
+    app: AppHandle,
+    enabled: bool,
+) -> Result<bool, String> {
+    if let Some(w) = app.get_webview_window("capsule") {
+        win_desktop::set_window_click_through(&w, enabled);
+    }
+    if let Ok(mut cfg) = config::load() {
+        cfg.capsule_click_through = enabled;
+        let _ = config::save(&cfg);
+        update_tray_menu(&app, cfg.is_en());
+        let _ = app.emit("config-updated", &cfg);
+    }
+    Ok(enabled)
 }
 
 #[tauri::command]
@@ -347,7 +418,14 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
         cfg.warn_percent,
         cfg.critical_percent,
         is_en,
+        cfg.notify_on_recovery,
     );
+    let hook_url = cfg
+        .webhook_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_string);
     for a in fired {
         if let Err(e) = app
             .notification()
@@ -357,6 +435,17 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
             .show()
         {
             eprintln!("notification failed: {e}");
+        }
+        if a.push_remote
+            && let Some(ref url) = hook_url
+        {
+            let http = state.ctx.http.clone();
+            let u = url.clone();
+            let t = a.title.clone();
+            let b = a.body.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = webhook::push_webhook(&http, &u, &t, &b).await;
+            });
         }
     }
 
@@ -387,7 +476,7 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
             .filter(|id| {
                 matches!(
                     id.as_str(),
-                    "chatgpt-web" | "grok-web" | "muse-web" | "aliyun-coding" | "volcengine-coding"
+                    "chatgpt-web" | "claude-web" | "grok-web" | "muse-web" | "aliyun-coding" | "volcengine-coding"
                 ) && !cfg.disabled.contains(id)
             })
             .filter(|id| {
@@ -430,7 +519,14 @@ async fn refresh_local(app: &AppHandle, state: &Arc<AppState>) {
         cfg.warn_percent,
         cfg.critical_percent,
         is_en,
+        cfg.notify_on_recovery,
     );
+    let hook_url = cfg
+        .webhook_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_string);
     for a in fired {
         let _ = app
             .notification()
@@ -438,6 +534,17 @@ async fn refresh_local(app: &AppHandle, state: &Arc<AppState>) {
             .title(&a.title)
             .body(&a.body)
             .show();
+        if a.push_remote
+            && let Some(ref url) = hook_url
+        {
+            let http = state.ctx.http.clone();
+            let u = url.clone();
+            let t = a.title.clone();
+            let b = a.body.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = webhook::push_webhook(&http, &u, &t, &b).await;
+            });
+        }
     }
     update_tray(app, &snaps, cfg.warn_percent, cfg.critical_percent, is_en);
     let tips = advisor::evaluate_tips(&snaps, cfg.warn_percent, model::now_ms());
@@ -467,19 +574,26 @@ fn update_tray(
 /// Self-healing window getter: if WebView2 was ever reclaimed after days of uptime, rebuilds it on demand.
 fn ensure_main_window(app: &AppHandle) -> Option<WebviewWindow> {
     if let Some(w) = app.get_webview_window("main") {
+        win_desktop::apply_frameless_transparent_style(&w);
         return Some(w);
     }
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("QuotaTray")
         .inner_size(POPOVER_W, POPOVER_H)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
         .resizable(false)
         .skip_taskbar(true)
         .always_on_top(true)
         .visible(false)
         .build()
-        .ok()
+        .ok();
+    if let Some(ref w) = built {
+        win_desktop::apply_frameless_transparent_style(w);
+    }
+    built
 }
 
 fn is_point_on_any_monitor(w: &WebviewWindow, x: i32, y: i32) -> bool {
@@ -504,9 +618,12 @@ fn sync_capsule_window(
     show: bool,
     saved_x: Option<i32>,
     saved_y: Option<i32>,
+    click_through: bool,
 ) {
     if show {
         if let Some(existing) = app.get_webview_window("capsule") {
+            win_desktop::apply_frameless_transparent_style(&existing);
+            win_desktop::set_window_click_through(&existing, click_through);
             // Never teleport an already-existing dragged capsule unless its monitor was unplugged!
             if let Ok(pos) = existing.outer_position()
                 && !is_point_on_any_monitor(&existing, pos.x, pos.y)
@@ -524,15 +641,19 @@ fn sync_capsule_window(
         )
         .title("QuotaTray Capsule")
         .inner_size(CAPSULE_W, CAPSULE_H)
-        .min_inner_size(28.0, 28.0)
+        .min_inner_size(10.0, 10.0)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
         .resizable(false)
         .skip_taskbar(true)
         .always_on_top(true)
         .visible(false)
         .build()
         {
+            win_desktop::apply_frameless_transparent_style(&w);
+            win_desktop::set_window_click_through(&w, click_through);
             if let (Some(sx), Some(sy)) = (saved_x, saved_y)
                 && is_point_on_any_monitor(&w, sx, sy)
             {
@@ -640,15 +761,28 @@ fn register_hotkey(app: &AppHandle, shortcut_str: &str) {
 
 fn build_tray_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wry>> {
     use tauri_plugin_autostart::ManagerExt;
+    let cur_cfg = config::load().unwrap_or_default();
     let auto_on = app
         .autolaunch()
         .is_enabled()
-        .unwrap_or_else(|_| config::load().map(|c| c.launch_at_login).unwrap_or(true));
-    let (open_lbl, cap_lbl, min_lbl, auto_lbl, ref_lbl, quit_lbl) = if is_en {
+        .unwrap_or(cur_cfg.launch_at_login);
+    let ct_on = cur_cfg.capsule_click_through;
+    let silent_upd_on = cur_cfg.auto_update_mode == "silent";
+    let (open_lbl, cap_lbl, min_lbl, ct_lbl, upd_lbl, auto_lbl, ref_lbl, quit_lbl) = if is_en {
         (
             "Show Quota Panel (Alt+Q)",
             "Toggle Desktop Dock Strip",
             "Minimize / Restore Dock Strip",
+            if ct_on {
+                "✓ Click-Through HUD Lock (Enabled)"
+            } else {
+                "Enable Click-Through HUD Lock"
+            },
+            if silent_upd_on {
+                "✓ Auto Silent Update (Enabled)"
+            } else {
+                "Enable Auto Silent Update"
+            },
             if auto_on {
                 "✓ Launch at Login (Enabled)"
             } else {
@@ -662,6 +796,16 @@ fn build_tray_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wr
             "显示额度面板 (Alt+Q)",
             "显示 / 隐藏桌面胶囊条",
             "最小化 / 展开桌面胶囊条",
+            if ct_on {
+                "✓ 鼠标穿透锁定 HUD（已开启）"
+            } else {
+                "开启鼠标穿透锁定 HUD"
+            },
+            if silent_upd_on {
+                "✓ 自动静默热更新（已开启）"
+            } else {
+                "开启自动静默热更新"
+            },
             if auto_on {
                 "✓ 开机自动启动（已开启）"
             } else {
@@ -674,6 +818,8 @@ fn build_tray_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wr
     let open = MenuItem::with_id(app, "open", open_lbl, true, None::<&str>)?;
     let capsule = MenuItem::with_id(app, "capsule", cap_lbl, true, None::<&str>)?;
     let cap_min = MenuItem::with_id(app, "capsule_min", min_lbl, true, None::<&str>)?;
+    let ct_item = MenuItem::with_id(app, "click_through", ct_lbl, true, None::<&str>)?;
+    let upd_item = MenuItem::with_id(app, "auto_update", upd_lbl, true, None::<&str>)?;
     let autostart_item = MenuItem::with_id(app, "autostart", auto_lbl, true, None::<&str>)?;
     let refresh_item = MenuItem::with_id(app, "refresh", ref_lbl, true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
@@ -684,6 +830,8 @@ fn build_tray_menu(app: &AppHandle, is_en: bool) -> tauri::Result<Menu<tauri::Wr
             &open,
             &capsule,
             &cap_min,
+            &ct_item,
+            &upd_item,
             &autostart_item,
             &refresh_item,
             &sep,
@@ -725,7 +873,13 @@ fn build_tray(app: &AppHandle, is_en: bool) -> tauri::Result<()> {
                 if let Ok(mut cfg) = config::load() {
                     cfg.show_capsule = !cfg.show_capsule;
                     let _ = config::save(&cfg);
-                    sync_capsule_window(app, cfg.show_capsule, cfg.capsule_x, cfg.capsule_y);
+                    sync_capsule_window(
+                        app,
+                        cfg.show_capsule,
+                        cfg.capsule_x,
+                        cfg.capsule_y,
+                        cfg.capsule_click_through,
+                    );
                     let _ = app.emit("config-updated", &cfg);
                 }
             }
@@ -734,7 +888,36 @@ fn build_tray(app: &AppHandle, is_en: bool) -> tauri::Result<()> {
                     cfg.show_capsule = true;
                     cfg.capsule_minimized = !cfg.capsule_minimized;
                     let _ = config::save(&cfg);
-                    sync_capsule_window(app, true, cfg.capsule_x, cfg.capsule_y);
+                    sync_capsule_window(
+                        app,
+                        true,
+                        cfg.capsule_x,
+                        cfg.capsule_y,
+                        cfg.capsule_click_through,
+                    );
+                    let _ = app.emit("config-updated", &cfg);
+                }
+            }
+            "click_through" => {
+                if let Ok(mut cfg) = config::load() {
+                    cfg.capsule_click_through = !cfg.capsule_click_through;
+                    if let Some(w) = app.get_webview_window("capsule") {
+                        win_desktop::set_window_click_through(&w, cfg.capsule_click_through);
+                    }
+                    let _ = config::save(&cfg);
+                    update_tray_menu(app, cfg.is_en());
+                    let _ = app.emit("config-updated", &cfg);
+                }
+            }
+            "auto_update" => {
+                if let Ok(mut cfg) = config::load() {
+                    cfg.auto_update_mode = if cfg.auto_update_mode == "silent" {
+                        "notify".into()
+                    } else {
+                        "silent".into()
+                    };
+                    let _ = config::save(&cfg);
+                    update_tray_menu(app, cfg.is_en());
                     let _ = app.emit("config-updated", &cfg);
                 }
             }
@@ -834,7 +1017,7 @@ fn cli_status(json: bool, fast_local: bool) -> i32 {
                 .filter(|id| {
                     matches!(
                         id.as_str(),
-                        "chatgpt-web" | "grok-web" | "muse-web" | "aliyun-coding" | "volcengine-coding"
+                        "chatgpt-web" | "claude-web" | "grok-web" | "muse-web" | "aliyun-coding" | "volcengine-coding"
                     ) && stored
                         .get(*id)
                         .is_none_or(|entry| now - entry.saved_at_ms >= 300_000)
@@ -935,6 +1118,7 @@ pub fn run() {
         last_refresh_ms: AtomicI64::new(0),
         last_hide_ms: AtomicI64::new(0),
         last_headless_probe_ms: AtomicI64::new(0),
+        fullscreen_hidden: AtomicBool::new(false),
     });
 
     tauri::Builder::default()
@@ -976,7 +1160,10 @@ pub fn run() {
             get_advisor_tips,
             scan_local_ai_environment,
             get_mcp_hosts_status,
-            register_mcp_host
+            register_mcp_host,
+            get_ledger_report,
+            test_webhook,
+            set_capsule_click_through
         ])
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
@@ -993,6 +1180,25 @@ pub fn run() {
             WindowEvent::Moved(pos) if window.label() == "capsule" => {
                 let (nx, ny) = (pos.x, pos.y);
                 if nx > -20_000 && ny > -20_000 {
+                    if let Some(w) = window.app_handle().get_webview_window("capsule")
+                        && let Ok(sz) = w.outer_size()
+                        && let Some(mon) = w
+                            .current_monitor()
+                            .ok()
+                            .flatten()
+                            .or_else(|| w.primary_monitor().ok().flatten())
+                    {
+                        let area = mon.work_area();
+                        let zone = compute_capsule_edge_zone(
+                            nx,
+                            ny,
+                            sz.width as i32,
+                            area.position.x,
+                            area.position.y,
+                            area.size.width as i32,
+                        );
+                        let _ = window.app_handle().emit("capsule-edge-changed", &zone);
+                    }
                     let st = window.app_handle().state::<Arc<AppState>>().inner().clone();
                     if let Ok(mut g) = st.capsule_pos.lock() {
                         *g = Some((nx, ny));
@@ -1016,9 +1222,18 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            updater::cleanup_old_binary_on_boot();
+            if let Some(main_w) = app.get_webview_window("main") {
+                win_desktop::apply_frameless_transparent_style(&main_w);
+            }
+
             let started_minimized = args
                 .iter()
                 .any(|a| a == "--minimized" || a == "--autostart" || a == "--silent");
+            let upgraded_from = args
+                .windows(2)
+                .find(|pair| pair[0] == "--upgraded-from")
+                .map(|pair| pair[1].clone());
 
             sync_autostart(app.handle(), initial_cfg.launch_at_login);
             build_tray(app.handle(), initial_cfg.is_en())?;
@@ -1028,7 +1243,24 @@ pub fn run() {
                 initial_cfg.show_capsule,
                 initial_cfg.capsule_x,
                 initial_cfg.capsule_y,
+                initial_cfg.capsule_click_through,
             );
+
+            if let Some(prev_ver) = upgraded_from {
+                let cur_ver = env!("CARGO_PKG_VERSION");
+                let (t, b) = if initial_cfg.is_en() {
+                    (
+                        format!("QuotaTray Updated to v{cur_ver}"),
+                        format!("Silently upgraded from v{prev_ver} (SHA-256 verified)"),
+                    )
+                } else {
+                    (
+                        format!("QuotaTray 已自动升级至 v{cur_ver}"),
+                        format!("已从 v{prev_ver} 静默热更新完成（SHA-256 校验通过）"),
+                    )
+                };
+                let _ = app.notification().builder().title(&t).body(&b).show();
+            }
 
             if !started_minimized {
                 show_popover(app.handle(), &state, None);
@@ -1050,6 +1282,69 @@ pub fn run() {
                 loop {
                     local_st.local_wake.notified().await;
                     refresh_local(&local_handle, &local_st).await;
+                }
+            });
+
+            // `9A` Fullscreen Game / Presentation Smart Auto-Hide Watcher (2.5s zero-alloc check)
+            let fs_handle = app.handle().clone();
+            let fs_st = state.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(2500)).await;
+                    let cfg = config::load().unwrap_or_default();
+                    if !cfg.show_capsule {
+                        fs_st.fullscreen_hidden.store(false, Ordering::Relaxed);
+                        continue;
+                    }
+                    let should_hide = cfg.capsule_auto_hide_fullscreen && win_desktop::is_fullscreen_busy();
+                    let was_hidden = fs_st.fullscreen_hidden.swap(should_hide, Ordering::Relaxed);
+                    if should_hide != was_hidden {
+                        sync_capsule_window(
+                            &fs_handle,
+                            !should_hide,
+                            cfg.capsule_x,
+                            cfg.capsule_y,
+                            cfg.capsule_click_through,
+                        );
+                    }
+                }
+            });
+
+            // `1A + 2A + 3A` Background Auto-Updater (45s initial check + every 6 hours)
+            let upd_handle = app.handle().clone();
+            let upd_http = state.ctx.http.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(45)).await;
+                loop {
+                    let cfg = config::load().unwrap_or_default();
+                    if cfg.auto_update_mode != "off"
+                        && let Ok(info) = updater::check_for_update(&upd_http).await
+                        && info.has_update
+                    {
+                        let _ = upd_handle.emit("update-available", &info.latest_version);
+                        if cfg.auto_update_mode == "silent" {
+                            let _ = updater::download_and_apply_update_with_mode(
+                                &upd_handle,
+                                &upd_http,
+                                true,
+                            )
+                            .await;
+                        } else {
+                            let (t, b) = if cfg.is_en() {
+                                (
+                                    format!("QuotaTray v{} Available", info.latest_version),
+                                    "Open Settings -> Security & Update to upgrade.".to_string(),
+                                )
+                            } else {
+                                (
+                                    format!("发现新版本 QuotaTray v{}", info.latest_version),
+                                    "可在「设置 → 安全加密与在线更新」中一键校验升级。".to_string(),
+                                )
+                            };
+                            let _ = upd_handle.notification().builder().title(&t).body(&b).show();
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
                 }
             });
 

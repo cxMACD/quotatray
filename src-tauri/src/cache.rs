@@ -45,7 +45,10 @@ impl StabilityCache {
         {
             let now = now_ms();
             for mut s in list.into_iter().take(MAX_CACHED_PROVIDERS) {
-                if s.status == ProviderStatus::Ok && now - s.fetched_at <= MAX_STALE_AGE_MS {
+                if s.status == ProviderStatus::Ok
+                    && now - s.fetched_at <= MAX_STALE_AGE_MS
+                    && !s.source.contains("天前")
+                {
                     s.stale = true;
                     me.healthy.insert(s.id.clone(), s);
                 }
@@ -58,6 +61,11 @@ impl StabilityCache {
         let mut v: Vec<_> = self.healthy.values().cloned().collect();
         v.sort_by(|a, b| a.id.cmp(&b.id));
         v
+    }
+
+    pub fn evict(&mut self, id: &str) {
+        self.healthy.remove(id);
+        self.backoff.remove(id);
     }
 
     pub fn update_healthy_direct(&mut self, mut snap: ProviderSnapshot) {
@@ -124,6 +132,13 @@ impl StabilityCache {
                 fresh
             }
             ProviderStatus::Error { message } => {
+                // Explicit credential/cache expiration (`4A`) is authoritative truth — NEVER mask it with an old cached full bar!
+                if message.contains("已过期") || message.contains("登录凭证已过期") {
+                    self.healthy.remove(&fresh.id);
+                    self.backoff.remove(&fresh.id);
+                    return fresh;
+                }
+
                 let entry = self.backoff.entry(fresh.id.clone()).or_default();
                 entry.failures = entry.failures.saturating_add(1);
                 if let Some(secs) = rate_limit_secs {

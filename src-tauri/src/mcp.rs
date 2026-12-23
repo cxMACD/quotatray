@@ -47,10 +47,16 @@ fn resolve_host_targets(home: &Path) -> Vec<(&'static str, &'static str, PathBuf
             .map(|c| c.join("Cursor").exists())
             .unwrap_or(false);
 
+    // 4. Windsurf: `~/.codeium/windsurf/mcp_config.json`
+    let ws_dir = home.join(".codeium").join("windsurf");
+    let ws_path = ws_dir.join("mcp_config.json");
+    let ws_detected = ws_dir.exists();
+
     vec![
         ("antigravity", "Antigravity", ag_path, ag_detected),
         ("claude", "Claude Code", claude_path, claude_detected),
         ("cursor", "Cursor", cursor_path, cursor_detected),
+        ("windsurf", "Windsurf", ws_path, ws_detected),
     ]
 }
 

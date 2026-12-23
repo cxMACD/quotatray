@@ -16,10 +16,13 @@ export const APP_CATALOG: CatalogItem[] = [
   // Group 1: Time-Window Resetting Quotas (5h / 2h / Weekly / Monthly reset %)
   { id: "antigravity", zh: "Antigravity (反重力)", en: "Antigravity", group: "cycle" },
   { id: "chatgpt-web", zh: "ChatGPT & Dots (网页)", en: "ChatGPT & Dots (Web)", group: "cycle", isWebLogin: true },
+  { id: "claude-web", zh: "Claude 网页版 (claude.ai)", en: "Claude Web (claude.ai)", group: "cycle", isWebLogin: true },
   { id: "grok-web", zh: "Grok / Grok Bot (网页)", en: "Grok / Grok Bot (Web)", group: "cycle", isWebLogin: true },
   { id: "muse-web", zh: "Meta Muse (muse.ai)", en: "Meta Muse (muse.ai)", group: "cycle", isWebLogin: true },
   { id: "aliyun-coding", zh: "阿里云百炼 Coding Plan", en: "Alibaba Bailian Coding Plan", group: "cycle", isWebLogin: true },
   { id: "volcengine-coding", zh: "火山方舟 Coding Plan", en: "Volcengine Ark Coding Plan", group: "cycle", isWebLogin: true },
+  { id: "glm-coding", zh: "智谱 GLM Coding Plan", en: "Zhipu GLM Coding Plan", group: "cycle" },
+  { id: "minimax-coding", zh: "MiniMax Coding Plan", en: "MiniMax Coding Plan", group: "cycle" },
   { id: "claude", zh: "Claude Code", en: "Claude Code", group: "cycle" },
   { id: "codex", zh: "OpenAI Codex", en: "OpenAI Codex", group: "cycle" },
   { id: "kimi-code", zh: "Kimi Code", en: "Kimi Code", group: "cycle" },
@@ -32,6 +35,10 @@ export const APP_CATALOG: CatalogItem[] = [
   { id: "codebuddy", zh: "WorkBuddy / CodeBuddy", en: "WorkBuddy / CodeBuddy", group: "credits" },
   { id: "zcode", zh: "智谱 ZCode", en: "Zhipu ZCode", group: "credits" },
   { id: "cursor", zh: "Cursor", en: "Cursor", group: "credits" },
+  { id: "windsurf", zh: "Windsurf (Codeium)", en: "Windsurf (Codeium)", group: "credits" },
+  { id: "deepseek", zh: "DeepSeek 开放平台", en: "DeepSeek Platform", group: "credits" },
+  { id: "siliconflow", zh: "硅基流动 SiliconFlow", en: "SiliconFlow", group: "credits" },
+  { id: "openrouter", zh: "OpenRouter", en: "OpenRouter", group: "credits" },
 ];
 
 export function AppPicker({

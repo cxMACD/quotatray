@@ -1,12 +1,21 @@
-//! GitHub Releases 1-click online update checker & SHA-256 verified installer.
+//! GitHub Releases SHA-256 verified updater & Full-Auto Silent In-Place Hot-Updater (`1A + 2A + 3A`).
 //!
-//! Queries `https://api.github.com/repos/cxMACD/quotatray/releases/latest`, compares semantic
-//! versions, verifies the downloaded installer against `SHA256SUMS.txt` using a self-contained
-//! RFC 6234 / FIPS 180-4 SHA-256 implementation, and launches the platform installer cleanly.
+//! Capabilities:
+//! 1. **`1A` Full-Auto Silent Hot-Update (Default `"silent"`, switchable to `"download"`, `"notify"`, `"off"`)**:
+//!    Mandatorily verifies `SHA256SUMS.txt` using pure-Rust FIPS 180-4 SHA-256 before writing or executing.
+//! 2. **`2A` Smart Dual-Mode In-Place Replacement**:
+//!    - **Portable Single-File `.exe` Mode** (no sibling `uninstall.exe`): downloads `_x64_portable.zip`,
+//!      verifies SHA-256, extracts `quotatray.exe`, atomically renames the live running `.exe` to
+//!      `quotatray.exe.old`, writes the new `quotatray.exe` to the exact same path (preserving Windows
+//!      Run registry & MCP host paths!), and restarts silently with `--minimized --upgraded-from <ver>`.
+//!    - **Standard NSIS Installed Mode**: verifies `-setup.exe` SHA-256 and runs `/S` silent upgrade.
+//! 3. **`3A` Boot Cleanup & Gentle Upgrade Toast**:
+//!    Cleans up any leftover `quotatray.exe.old` on startup and checks 45s after boot + every 6 hours.
 
 use crate::dpapi;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::time::Duration;
 
 const RELEASES_LATEST_API: &str = "https://api.github.com/repos/cxMACD/quotatray/releases/latest";
@@ -22,8 +31,40 @@ pub struct UpdateInfo {
     pub notes: String,
     pub asset_name: Option<String>,
     pub asset_url: Option<String>,
+    pub portable_asset_name: Option<String>,
+    pub portable_asset_url: Option<String>,
     pub sha256_url: Option<String>,
+    pub is_portable: bool,
     pub security_vault: String,
+}
+
+/// Cleans up `quotatray.exe.old` left behind after an in-place portable hot-swap (`2A`).
+pub fn cleanup_old_binary_on_boot() {
+    if let Ok(exe) = std::env::current_exe() {
+        let old = exe.with_extension("exe.old");
+        if old.is_file() {
+            let _ = std::fs::remove_file(&old);
+        }
+    }
+}
+
+/// Detects whether the current running Windows binary is a portable standalone `.exe`
+/// (as opposed to an NSIS installation directory containing `uninstall.exe`).
+pub fn is_portable_runtime() -> bool {
+    #[cfg(windows)]
+    {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let Some(dir) = exe.parent() else {
+            return false;
+        };
+        !dir.join("uninstall.exe").is_file() && !dir.join("uninst.exe").is_file()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 pub fn parse_semver(tag: &str) -> Option<(u64, u64, u64)> {
@@ -52,7 +93,10 @@ pub fn parse_expected_sha256(sums_text: &str, asset_name: &str) -> Option<String
         let mut cols = trimmed.split_whitespace();
         let hash = cols.next()?;
         let fname = cols.next()?.trim_start_matches('*');
-        if fname.eq_ignore_ascii_case(asset_name) && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        if fname.eq_ignore_ascii_case(asset_name)
+            && hash.len() == 64
+            && hash.chars().all(|c| c.is_ascii_hexdigit())
+        {
             return Some(hash.to_ascii_lowercase());
         }
     }
@@ -178,9 +222,11 @@ pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     sha256_bytes(&outer)
 }
 
-fn select_platform_asset(assets: &[Value]) -> (Option<(String, String)>, Option<String>) {
+type AssetPair = (String, String);
+
+fn select_platform_assets(assets: &[Value]) -> (Option<AssetPair>, Option<AssetPair>, Option<String>) {
     let mut sha_url = None;
-    let mut candidates: Vec<(String, String)> = Vec::new();
+    let mut candidates: Vec<AssetPair> = Vec::new();
 
     for a in assets {
         let Some(name) = a["name"].as_str() else { continue };
@@ -192,11 +238,15 @@ fn select_platform_asset(assets: &[Value]) -> (Option<(String, String)>, Option<
         }
     }
 
-    let picked = pick_best_installer(&candidates);
-    (picked, sha_url)
+    let installer = pick_best_installer(&candidates);
+    let portable = candidates
+        .iter()
+        .find(|(n, _)| n.ends_with("_portable.zip"))
+        .cloned();
+    (installer, portable, sha_url)
 }
 
-fn pick_best_installer(candidates: &[(String, String)]) -> Option<(String, String)> {
+fn pick_best_installer(candidates: &[AssetPair]) -> Option<AssetPair> {
     #[cfg(windows)]
     {
         if let Some(found) = candidates.iter().find(|(n, _)| n.ends_with("-setup.exe")) {
@@ -271,7 +321,7 @@ pub async fn check_for_update(http: &reqwest::Client) -> Result<UpdateInfo, Stri
         .take(600)
         .collect::<String>();
     let assets = body["assets"].as_array().cloned().unwrap_or_default();
-    let (picked, sha256_url) = select_platform_asset(&assets);
+    let (picked, portable, sha256_url) = select_platform_assets(&assets);
 
     Ok(UpdateInfo {
         has_update: is_newer_version(&current, &tag),
@@ -281,81 +331,145 @@ pub async fn check_for_update(http: &reqwest::Client) -> Result<UpdateInfo, Stri
         notes,
         asset_name: picked.as_ref().map(|(n, _)| n.clone()),
         asset_url: picked.map(|(_, u)| u),
+        portable_asset_name: portable.as_ref().map(|(n, _)| n.clone()),
+        portable_asset_url: portable.map(|(_, u)| u),
         sha256_url,
+        is_portable: is_portable_runtime(),
         security_vault: dpapi::vault_label().into(),
     })
 }
 
-pub async fn download_and_apply_update(
-    app: &tauri::AppHandle,
+async fn download_and_verify_asset(
     http: &reqwest::Client,
-) -> Result<String, String> {
-    let info = check_for_update(http).await?;
-    if !info.has_update {
-        return Err(format!("当前 v{} 已是最新版本", info.current_version));
-    }
-    let asset_name = info
-        .asset_name
-        .ok_or_else(|| "未找到适配当前操作系统的安装包附件".to_string())?;
-    let asset_url = info
-        .asset_url
-        .ok_or_else(|| "未找到安装包下载直链".to_string())?;
-
-    // Sanitize filename against path traversal
+    asset_name: &str,
+    asset_url: &str,
+    sha256_url: Option<&str>,
+    require_sha256: bool,
+) -> Result<(String, PathBuf), String> {
     let safe_name: String = asset_name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '.' | '-' | '_'))
         .collect();
     if safe_name.is_empty() {
-        return Err("安装包文件名异常".into());
+        return Err("更新包文件名异常".into());
     }
 
     let dl_resp = http
-        .get(&asset_url)
+        .get(asset_url)
         .timeout(Duration::from_secs(120))
         .send()
         .await
-        .map_err(|e| format!("下载安装包失败: {e}"))?;
+        .map_err(|e| format!("下载更新包失败: {e}"))?;
     if !dl_resp.status().is_success() {
-        return Err(format!("下载安装包 HTTP {}", dl_resp.status()));
+        return Err(format!("下载更新包 HTTP {}", dl_resp.status()));
     }
     let bytes = dl_resp
         .bytes()
         .await
-        .map_err(|e| format!("读取安装包字节流失败: {e}"))?;
+        .map_err(|e| format!("读取更新包字节流失败: {e}"))?;
 
-    // Supply-Chain Integrity Invariant: verify SHA-256 against SHA256SUMS.txt before writing or executing!
-    if let Some(sha_url) = &info.sha256_url {
+    if let Some(sha_url) = sha256_url {
         let sums_resp = http
             .get(sha_url)
             .timeout(Duration::from_secs(15))
             .send()
             .await
             .map_err(|e| format!("下载 SHA256SUMS.txt 失败: {e}"))?;
-        if sums_resp.status().is_success() {
-            let sums_text = sums_resp.text().await.unwrap_or_default();
-            if let Some(expected) = parse_expected_sha256(&sums_text, &safe_name) {
-                let actual = sha256_hex(&bytes);
-                if actual != expected {
-                    return Err(format!(
-                        "安装包 SHA-256 校验不一致（期望 {}…，实际 {}…），已自动拦截安装",
-                        &expected[..12],
-                        &actual[..12]
-                    ));
-                }
-            }
+        if !sums_resp.status().is_success() {
+            return Err(format!("SHA256SUMS.txt HTTP {}", sums_resp.status()));
         }
+        let sums_text = sums_resp.text().await.unwrap_or_default();
+        if let Some(expected) = parse_expected_sha256(&sums_text, &safe_name) {
+            let actual = sha256_hex(&bytes);
+            if actual != expected {
+                return Err(format!(
+                    "更新包 SHA-256 校验不一致（期望 {}…，实际 {}…），已自动拦截升级",
+                    &expected[..12],
+                    &actual[..12]
+                ));
+            }
+        } else if require_sha256 {
+            return Err(format!("SHA256SUMS.txt 中未找到 {safe_name} 的签名记录，已终止静默升级"));
+        }
+    } else if require_sha256 {
+        return Err("远端版本缺少 SHA256SUMS.txt 校验清单，已拒绝静默升级".into());
     }
 
     let dest = std::env::temp_dir().join(&safe_name);
     std::fs::write(&dest, &bytes)
-        .map_err(|e| format!("保存安装包至临时目录失败: {e}"))?;
+        .map_err(|e| format!("写入更新包至临时目录失败: {e}"))?;
+    Ok((safe_name, dest))
+}
+
+/// Applies an update either interactively or in 100% silent zero-popup mode (`1A + 2A`).
+pub async fn download_and_apply_update_with_mode(
+    app: &tauri::AppHandle,
+    http: &reqwest::Client,
+    silent: bool,
+) -> Result<String, String> {
+    let info = check_for_update(http).await?;
+    if !info.has_update {
+        return Err(format!("当前 v{} 已是最新版本", info.current_version));
+    }
+
+    // `2A` Smart Dual-Mode: Portable single-file `.exe` hot-swaps in place from `_x64_portable.zip`!
+    #[cfg(windows)]
+    if info.is_portable
+        && let (Some(p_name), Some(p_url)) = (
+            info.portable_asset_name.as_deref(),
+            info.portable_asset_url.as_deref(),
+        )
+    {
+        let (_safe, zip_path) = download_and_verify_asset(
+            http,
+            p_name,
+            p_url,
+            info.sha256_url.as_deref(),
+            silent,
+        )
+        .await?;
+
+        let cur_ver = info.current_version.clone();
+        let applied_path = tauri::async_runtime::spawn_blocking(move || {
+            apply_windows_portable_hotswap(&zip_path, &cur_ver)
+        })
+        .await
+        .map_err(|e| format!("热更新工作线程异常: {e}"))??;
+
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            handle.exit(0);
+        });
+        return Ok(applied_path);
+    }
+
+    let asset_name = info
+        .asset_name
+        .as_deref()
+        .ok_or_else(|| "未找到适配当前操作系统的安装包附件".to_string())?;
+    let asset_url = info
+        .asset_url
+        .as_deref()
+        .ok_or_else(|| "未找到安装包下载直链".to_string())?;
+
+    let (_safe_name, dest) = download_and_verify_asset(
+        http,
+        asset_name,
+        asset_url,
+        info.sha256_url.as_deref(),
+        silent,
+    )
+    .await?;
 
     #[cfg(windows)]
     {
-        std::process::Command::new(&dest)
-            .spawn()
-            .map_err(|e| format!("拉起安装向导失败: {e}"))?;
+        let mut cmd = std::process::Command::new(&dest);
+        if silent && dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+            cmd.arg("/S");
+        }
+        cmd.spawn()
+            .map_err(|e| format!("启动更新程序失败: {e}"))?;
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(650)).await;
@@ -366,18 +480,106 @@ pub async fn download_and_apply_update(
     #[cfg(target_os = "macos")]
     {
         let _ = app;
-        std::process::Command::new("open")
-            .arg(&dest)
-            .spawn()
-            .map_err(|e| format!("打开 DMG 镜像失败: {e}"))?;
+        if !silent {
+            std::process::Command::new("open")
+                .arg(&dest)
+                .spawn()
+                .map_err(|e| format!("打开 DMG 镜像失败: {e}"))?;
+        }
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = app;
+        let _ = (app, silent);
     }
 
     Ok(dest.display().to_string())
+}
+
+pub async fn download_and_apply_update(
+    app: &tauri::AppHandle,
+    http: &reqwest::Client,
+) -> Result<String, String> {
+    download_and_apply_update_with_mode(app, http, true).await
+}
+
+/// Extracts `quotatray.exe` from the verified `_x64_portable.zip`, atomically renames the live
+/// running binary to `quotatray.exe.old`, writes the new binary to the exact same path, and
+/// launches it silently (`--minimized --upgraded-from <old_ver>`).
+#[cfg(windows)]
+fn apply_windows_portable_hotswap(zip_path: &std::path::Path, prev_ver: &str) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("获取当前可执行文件路径失败: {e}"))?;
+    let stage_dir = std::env::temp_dir().join(format!("qt-hotswap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    std::fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("创建热更新解压目录失败: {e}"))?;
+
+    // Windows 10/11 built-in `tar.exe -xf` extracts `.zip` in <80ms with zero external dependencies
+    let tar_status = std::process::Command::new("tar.exe")
+        .arg("-xf")
+        .arg(zip_path)
+        .arg("-C")
+        .arg(&stage_dir)
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .status();
+
+    let mut extracted_exe = stage_dir.join("quotatray.exe");
+    if !tar_status.map(|s| s.success()).unwrap_or(false) || !extracted_exe.is_file() {
+        let ps = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            zip_path.display(),
+            stage_dir.display()
+        );
+        let _ = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .creation_flags(0x0800_0000)
+            .status();
+    }
+
+    if !extracted_exe.is_file() {
+        // Check one directory level down if zipped inside a folder
+        if let Ok(rd) = std::fs::read_dir(&stage_dir) {
+            for e in rd.flatten() {
+                let cand = e.path().join("quotatray.exe");
+                if cand.is_file() {
+                    extracted_exe = cand;
+                    break;
+                }
+            }
+        }
+    }
+
+    let new_bytes = std::fs::read(&extracted_exe)
+        .map_err(|e| format!("未在便携包内找到有效的 quotatray.exe: {e}"))?;
+    if new_bytes.len() < 512_000 || !new_bytes.starts_with(b"MZ") {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return Err("解压出的可执行文件头校验异常，已中止替换".into());
+    }
+
+    let old_exe = current_exe.with_extension("exe.old");
+    let _ = std::fs::remove_file(&old_exe);
+    std::fs::rename(&current_exe, &old_exe)
+        .map_err(|e| format!("原地重命名旧版进程文件失败: {e}"))?;
+
+    if let Err(write_err) = std::fs::write(&current_exe, &new_bytes) {
+        // Roll back immediately so the user's binary is never left missing!
+        let _ = std::fs::rename(&old_exe, &current_exe);
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return Err(format!("写入新版可执行文件失败（已自动回滚）: {write_err}"));
+    }
+
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    let _ = std::fs::remove_file(zip_path);
+
+    std::process::Command::new(&current_exe)
+        .args(["--minimized", "--upgraded-from", prev_ver])
+        .spawn()
+        .map_err(|e| format!("启动新版本进程失败: {e}"))?;
+
+    Ok(current_exe.display().to_string())
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { CapsuleOrientation, Config, DisplayMode, ProviderSnapshot } from "./types";
 import { level, representativeUsedPercent } from "./pace";
@@ -108,14 +109,16 @@ function buildSlots(
         isAttention: false,
       });
     } else if (s.status.kind === "error") {
+      const msg = s.status.message;
+      const isExpired = msg.includes("过期") || msg.toLowerCase().includes("expired");
       slots.push({
         id: s.id,
         rawName: s.name,
-        name: `${localizedName} · ${localizeBackendText(s.status.message, lang)}`,
-        badgeText: "!",
+        name: `${localizedName} · ${localizeBackendText(msg, lang)}`,
+        badgeText: isExpired ? (lang === "en" ? "Exp" : "过期") : "!",
         showBar: false,
         barPct: 0,
-        lv: "critical",
+        lv: isExpired ? "warn" : "critical",
         isBurning: false,
         isAttention: true,
       });
@@ -143,11 +146,18 @@ function buildSlots(
             : Math.min(100, Math.round(tightestUsed));
         const poolSub = localizeBackendText(rep.label, lang);
         const isAttention = isBurning || tightestUsed >= 70 || lv === "warn" || lv === "critical";
+        const isThrottled =
+          tightestUsed >= 99.5 ||
+          s.windows.some((w) => (w.detail ?? "").includes("限流"));
+        const badgeText =
+          isThrottled && displayMode === "remaining"
+            ? (lang === "en" ? "0%!" : "限流")
+            : `${shown}%`;
         slots.push({
           id: s.id,
           rawName: s.name,
           name: s.windows.length > 2 ? `${localizedName} · ${poolSub}` : localizedName,
-          badgeText: `${shown}%`,
+          badgeText,
           showBar: true,
           barPct: shown,
           lv,
@@ -188,6 +198,7 @@ export function MiniCapsule({
 }) {
   const [hovered, setHovered] = useState(false);
   const [controlsHovered, setControlsHovered] = useState(false);
+  const [edgeZone, setEdgeZone] = useState<"left" | "right" | "top" | "none">("none");
   const stripRef = useRef<HTMLDivElement | null>(null);
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const dragOriginRef = useRef<{
@@ -230,6 +241,22 @@ export function MiniCapsule({
   const isVertical = config.capsuleOrientation === "vertical";
   const isMinimized = Boolean(config.capsuleMinimized);
   const isSmartFocus = Boolean(config.capsuleSmartFocus);
+  const isEdgeSnap = config.capsuleEdgeSnap ?? true;
+  const isEdgeCollapsed = isEdgeSnap && edgeZone !== "none" && !hovered;
+
+  useEffect(() => {
+    const tauriGlobal = (window as unknown as { __TAURI_INTERNALS__?: { transformCallback?: unknown } }).__TAURI_INTERNALS__;
+    if (!inTauri || typeof tauriGlobal?.transformCallback !== "function") return;
+    const un = listen<string>("capsule-edge-changed", (ev) => {
+      const z = ev.payload;
+      if (z === "left" || z === "right" || z === "top" || z === "none") {
+        setEdgeZone(z);
+      }
+    });
+    return () => {
+      un.then((f) => f()).catch(() => {});
+    };
+  }, [inTauri]);
 
   const { visibleSlots, foldedCount } = useMemo(() => {
     if (!isSmartFocus || slots.length <= 1) {
@@ -273,21 +300,27 @@ export function MiniCapsule({
     if (!inTauri || !stripRef.current) return;
     const el = stripRef.current;
     const rect = el.getBoundingClientRect();
-    const width = Math.max(28, el.offsetWidth, Math.ceil(rect.width));
-    const height = Math.max(28, el.offsetHeight, Math.ceil(rect.height));
+    const width = Math.max(10, el.offsetWidth, Math.ceil(rect.width));
+    const height = Math.max(10, el.offsetHeight, Math.ceil(rect.height));
     const prev = lastSizeRef.current;
     if (!force && Math.abs(width - prev.w) < 1 && Math.abs(height - prev.h) < 1) {
       return;
     }
     lastSizeRef.current = { w: width, h: height };
-    invoke("resize_capsule", { width, height }).catch(() => {});
+    invoke<string>("resize_capsule", { width, height })
+      .then((z) => {
+        if (z === "left" || z === "right" || z === "top" || z === "none") {
+          setEdgeZone(z);
+        }
+      })
+      .catch(() => {});
   };
 
   useLayoutEffect(() => {
     syncWindowToIntrinsicBounds(true);
     const raf = requestAnimationFrame(() => syncWindowToIntrinsicBounds(false));
     return () => cancelAnimationFrame(raf);
-  }, [inTauri, isVertical, isMinimized, isSmartFocus, visibleSlots.length, foldedCount, lang, config.displayMode]);
+  }, [inTauri, isVertical, isMinimized, isSmartFocus, isEdgeCollapsed, visibleSlots.length, foldedCount, lang, config.displayMode]);
 
   useEffect(() => {
     if (!inTauri || !stripRef.current || typeof ResizeObserver === "undefined") return;
@@ -444,7 +477,29 @@ export function MiniCapsule({
     }
   };
 
-  const ghostDimmed = config.capsuleGhost && hovered && !controlsHovered;
+  const toggleClickThrough = () => {
+    const nextVal = !config.capsuleClickThrough;
+    const next = { ...config, capsuleClickThrough: nextVal };
+    onUpdateConfig?.(next);
+    if (inTauri) {
+      invoke("set_capsule_click_through", { enabled: nextVal }).catch(() => {});
+    }
+  };
+
+  const ghostDimmed = config.capsuleGhost && hovered && !controlsHovered && edgeZone === "none";
+
+  if (isEdgeCollapsed) {
+    return (
+      <div
+        ref={stripRef}
+        className={`dock-edge-sliver edge-${edgeZone} lv-${miniSummary.lv}`}
+        onMouseEnter={() => setHovered(true)}
+        title={lang === "en" ? "Hover to slide out QuotaTray Dock" : "鼠标移入滑出配额胶囊条"}
+      >
+        <span className="dock-edge-glow" />
+      </div>
+    );
+  }
 
   if (isMinimized) {
     return (
@@ -619,6 +674,23 @@ export function MiniCapsule({
               strokeWidth="1.35"
               strokeLinejoin="round"
             />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          className={`dock-btn ${config.capsuleClickThrough ? "active" : ""}`}
+          onClick={toggleClickThrough}
+          title={
+            lang === "en"
+              ? "Lock Click-Through HUD (unlock via Tray right-click menu)"
+              : "开启鼠标穿透锁定 HUD（可在系统托盘右键菜单随时解锁）"
+          }
+          aria-label="鼠标穿透锁定"
+        >
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+            <rect x="3.2" y="7.2" width="9.6" height="6.4" rx="1.6" stroke="currentColor" strokeWidth="1.35" />
+            <path d="M5.4 7.2V5.1C5.4 3.66 6.56 2.5 8 2.5C9.44 2.5 10.6 3.66 10.6 5.1V7.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
           </svg>
         </button>
 

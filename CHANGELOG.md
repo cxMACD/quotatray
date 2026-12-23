@@ -3,6 +3,22 @@
 All notable changes to **QuotaTray** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-23
+
+### Added
+- **Full-Auto Silent Hot-Updater (`1A + 2A + 3A` in `updater.rs`)**:
+  - Background update check 45 seconds after launch and every 6 hours, enforcing mandatory pure-Rust FIPS 180-4 `SHA256SUMS.txt` verification.
+  - Smart dual-mode upgrade: portable single-file `.exe` builds hot-swap in place from `_x64_portable.zip` (atomic `.exe.old` rename + automatic boot cleanup, preserving Windows Run & MCP host paths), while NSIS installed builds run `/S` silently.
+- **Direct Antigravity Official Loopback RPC & Alibaba Bailian Triple-Layer Rate-Limit Truth (`4A`)**:
+  - `antigravity.rs` now connects directly to the active local `LanguageServer` (`~/.gemini/antigravity/daemon/hub_*.json` -> `RetrieveUserQuotaSummary` & `GetUserStatus`) in `<15ms` for zero-drift real-time quotas, including Proto3 omitted-zero (`remainingFraction == 0`) detection and offline snapshot freshness protection.
+  - Multi-browser (`Turbo`, `ego-browser`, `Chrome`, `Edge`) + multi-profile (`Default`, `Profile 1..6`) silent syncing across full DOM + iframes, semantic `"剩余 %"` vs `"已用 %"` disambiguation, explicit `"已限流"` banner detection, live Alibaba Bailian Coding Plan `HTTP 429` API probe, and a 2-hour TTL staleness circuit breaker so expired caches never fake full quota.
+- **7-Day Persistent Usage Ledger, Subscription ROI Audit & Desensitized PNG Share Card (`6A + 10A + 11A`)**:
+  - New `复盘 / ROI` drawer (`LedgerView.tsx` + `telemetry.rs`) with 24h / 7d burn trend curves, 7-day rate-limit counter, automatic subscription ROI grading (`High ROI` / `Healthy` / `Underused`), optional monthly cost & billing day reminders, multi-account side-by-side monitoring, remote Webhook push (`webhook.rs` for Feishu / DingTalk / WeCom / Bark / Slack / Discord), and 1-click Retina desensitized PNG equipment card export.
+- **Zero-White-Border Win11 Frameless Glass, Magnetic Edge Auto-Hide & Click-Through HUD (`9A` + `8A`)**:
+  - Eliminated Windows 11 DWM 1px white border and corner halo on transparent rounded/circular windows via `DwmSetWindowAttribute` (`DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE`, `DWMWCP_DONOTROUND`), `.shadow(false)`, transparent WebView2 background, and `background-clip: padding-box`.
+  - Added `8px` magnetic screen-edge auto-hide sliver, OS-level click-through transparent HUD lock (`WS_EX_TRANSPARENT`), fullscreen game/presentation smart auto-hide (`SHQueryUserNotificationState`), and instant rate-limit unblock recovery notifications (`8A`).
+- **23+ First-Class AI Channels (`7A`)**: Added built-in support and vector brand marks for **Claude Web (`claude.ai`)**, **Windsurf**, **Zhipu GLM Coding Plan**, **MiniMax Coding Plan**, **DeepSeek**, **SiliconFlow**, and **OpenRouter**.
+
 ## [1.1.0] - 2026-12-10
 
 ### Added & Changed

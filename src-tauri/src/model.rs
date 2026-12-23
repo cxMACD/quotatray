@@ -150,6 +150,7 @@ impl From<serde_json::Error> for FetchError {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct Fetched {
     pub plan: Option<String>,
     pub source: String,

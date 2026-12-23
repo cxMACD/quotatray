@@ -304,20 +304,207 @@ fn uppercase_first(s: &str) -> String {
     }
 }
 
-// ==================== 4. Alibaba Cloud Bailian (阿里云百炼) Coding Plan ====================
+// ==================== 4. Alibaba Cloud Bailian (阿里云百炼) Coding Plan (`4A` Triple-Layer Truth) ====================
 
-pub async fn fetch_aliyun_coding(_ctx: &Ctx, _explicit_key: Option<&str>) -> Result<Fetched, FetchError> {
-    if let Some(cached) = web_agents::read_cached_web_provider("aliyun-coding", now_ms()) {
+fn discover_local_dashscope_key(ctx: &Ctx) -> Option<String> {
+    for env_name in ["DASHSCOPE_API_KEY", "ALIYUN_CODING_API_KEY", "BAILIAN_API_KEY"] {
+        if let Ok(v) = std::env::var(env_name)
+            && !v.trim().is_empty()
+        {
+            return Some(v.trim().to_string());
+        }
+    }
+    // Read-only check of `~/.claude/settings.json` when user routed Claude Code to Alibaba DashScope Coding Plan
+    let claude_settings = ctx.home.join(".claude").join("settings.json");
+    if let Ok(v) = read_json(&claude_settings) {
+        let base = v
+            .pointer("/env/ANTHROPIC_BASE_URL")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if base.to_ascii_lowercase().contains("dashscope.aliyuncs.com")
+            && let Some(tok) = v
+                .pointer("/env/ANTHROPIC_AUTH_TOKEN")
+                .or_else(|| v.pointer("/env/ANTHROPIC_API_KEY"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            return Some(tok.to_string());
+        }
+    }
+    None
+}
+
+#[derive(Debug)]
+enum AliyunApiProbe {
+    Throttled { retry_after_secs: Option<u64>, reason: String },
+    Healthy,
+    Unavailable,
+}
+
+async fn probe_aliyun_api_ratelimit(ctx: &Ctx, api_key: &str) -> AliyunApiProbe {
+    let key = api_key.trim();
+    if key.is_empty() {
+        return AliyunApiProbe::Unavailable;
+    }
+    let endpoints: &[(&str, &str)] = if key.starts_with("sk-sp-") {
+        &[(
+            "https://coding.dashscope.aliyuncs.com/v1/chat/completions",
+            "qwen3-coder-plus",
+        )]
+    } else {
+        &[
+            (
+                "https://coding.dashscope.aliyuncs.com/v1/chat/completions",
+                "qwen3-coder-plus",
+            ),
+            (
+                "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+                "qwen-turbo",
+            ),
+        ]
+    };
+
+    for (url, model_name) in endpoints {
+        let Ok(resp) = ctx
+            .http
+            .post(*url)
+            .bearer_auth(key)
+            .timeout(Duration::from_secs(5))
+            .json(&json!({
+                "model": model_name,
+                "messages": [{"role": "user", "content": "1"}],
+                "max_tokens": 1
+            }))
+            .send()
+            .await
+        else {
+            continue;
+        };
+
+        let status = resp.status().as_u16();
+        let retry_after = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        let text = resp.text().await.unwrap_or_default();
+        let lower = text.to_ascii_lowercase();
+
+        if status == 429
+            || lower.contains("throttling")
+            || lower.contains("ratequota")
+            || lower.contains("quotaexhausted")
+            || lower.contains("allocationquota")
+            || lower.contains("rate limit")
+            || text.contains("限流")
+            || text.contains("额度已用完")
+            || text.contains("超出限额")
+        {
+            let reason = if lower.contains("5h") || lower.contains("hour") {
+                "5h 突发窗口已触发限流".to_string()
+            } else {
+                "API 已触发限流 (HTTP 429)".to_string()
+            };
+            return AliyunApiProbe::Throttled {
+                retry_after_secs: retry_after,
+                reason,
+            };
+        }
+        if (200..300).contains(&status) {
+            return AliyunApiProbe::Healthy;
+        }
+    }
+    AliyunApiProbe::Unavailable
+}
+
+pub async fn fetch_aliyun_coding(ctx: &Ctx, explicit_key: Option<&str>) -> Result<Fetched, FetchError> {
+    let now = now_ms();
+    let resolved_key = explicit_key
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| discover_local_dashscope_key(ctx));
+
+    let probe_state = if let Some(ref k) = resolved_key {
+        probe_aliyun_api_ratelimit(ctx, k).await
+    } else {
+        AliyunApiProbe::Unavailable
+    };
+
+    // 1. Live API 429 Rate-Limit Truth ALWAYS wins immediately (`4A`)!
+    if let AliyunApiProbe::Throttled {
+        retry_after_secs,
+        reason,
+    } = probe_state
+    {
+        let reset_ms = Some(now + (retry_after_secs.unwrap_or(1800) as i64) * 1000);
+        let mut windows = vec![
+            QuotaWindow::percent("5h", "5 小时限流窗口", 100.0)
+                .resets(reset_ms)
+                .window(Some(5 * 3600))
+                .with_detail(Some(reason)),
+        ];
+        if let web_agents::WebCacheLookup::Fresh(cached) =
+            web_agents::lookup_cached_web_provider("aliyun-coding", now)
+        {
+            for w in cached.windows {
+                if w.id != "5h" {
+                    windows.push(w);
+                }
+            }
+        }
+        let fetched = Fetched {
+            plan: Some("百炼 Coding Plan · 限流中".into()),
+            source: "阿里云百炼 API 实时限流探针".into(),
+            windows: windows.clone(),
+        };
+        let _ = web_agents::save_stored_entry(
+            "aliyun-coding",
+            web_agents::StoredWebQuota {
+                plan: fetched.plan.clone(),
+                source: fetched.source.clone(),
+                saved_at_ms: now,
+                windows,
+            },
+        );
+        return Ok(fetched);
+    }
+
+    // 2. Fresh (`<= 2h`) browser console session snapshot
+    let cache_lookup = web_agents::lookup_cached_web_provider("aliyun-coding", now);
+    if let web_agents::WebCacheLookup::Fresh(cached) = cache_lookup {
         return Ok(cached);
     }
 
-    // Try official Bailian CLI (`bl usage coding-plan --output json`) if installed on user's machine
+    // 3. Official Bailian CLI (`bl usage coding-plan --output json`)
     if let Some(f) = try_bailian_cli().await {
         return Ok(f);
     }
 
+    // 4. API key responded 200 OK (not throttled) even though browser console session isn't active
+    if matches!(probe_state, AliyunApiProbe::Healthy) {
+        return Ok(Fetched {
+            plan: Some("百炼 Coding Plan".into()),
+            source: "阿里云百炼 API 实时在线探针".into(),
+            windows: vec![QuotaWindow::credits(
+                "api_health",
+                "限流状态",
+                "在线正常 · 未限流",
+            )],
+        });
+    }
+
+    // 5. Honest Expired Cache Circuit Breaker (`4A`): NEVER return 12-day-old `93%` as live full quota!
+    if let web_agents::WebCacheLookup::Expired { age_ms, .. } = cache_lookup {
+        let days = (age_ms / 86_400_000).max(1);
+        return Err(FetchError::Failed(format!(
+            "百炼网页登录缓存已过期（{days} 天前），请点「打开网页 ↗」重新登录同步，或在设置填入百炼 API Key 实时探测限流"
+        )));
+    }
+
     Err(FetchError::NotConfigured(
-        "点击「用 Turbo 同步」在 Turbo 浏览器打开百炼 Coding Plan 控制台，或安装官方 bl CLI 登录同步".into(),
+        "点击「静默读取 / 打开网页 ↗」同步百炼 Coding Plan 控制台，或在设置填入百炼 API Key 实时监测限流".into(),
     ))
 }
 
@@ -451,12 +638,19 @@ pub async fn fetch_volcengine_coding(
         return fetch_volcengine_openapi(ctx, ak.trim(), sk.trim()).await;
     }
 
-    if let Some(cached) = web_agents::read_cached_web_provider("volcengine-coding", now_ms()) {
-        return Ok(cached);
+    match web_agents::lookup_cached_web_provider("volcengine-coding", now_ms()) {
+        web_agents::WebCacheLookup::Fresh(cached) => return Ok(cached),
+        web_agents::WebCacheLookup::Expired { age_ms, .. } => {
+            let days = (age_ms / 86_400_000).max(1);
+            return Err(FetchError::Failed(format!(
+                "火山方舟网页缓存已过期（{days} 天前），请点「静默读取 / 打开网页 ↗」重登，或在设置填火山 AK:SK 直连"
+            )));
+        }
+        web_agents::WebCacheLookup::Missing => {}
     }
 
     Err(FetchError::NotConfigured(
-        "点击「用 Turbo 同步」在 Turbo 浏览器打开火山方舟订阅页，或在设置中添加火山 AK:SK 密钥直连".into(),
+        "点击「静默读取 / 打开网页 ↗」同步火山方舟订阅页，或在设置中添加火山 AK:SK 密钥直连".into(),
     ))
 }
 

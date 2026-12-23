@@ -7,8 +7,9 @@
   --card: rgba(28, 32, 42, 0.62);
   --card-subtle: rgba(40, 46, 58, 0.56);
   --track: rgba(255, 255, 255, 0.11);
-  --border: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.18);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --capsule-border: rgba(255, 255, 255, 0.055);
   --rim-glow: rgba(255, 255, 255, 0.28);
   --text: #f4f6fa;
   --text-secondary: rgba(244, 246, 250, 0.72);
@@ -29,7 +30,8 @@
   --card-subtle: rgba(232, 236, 244, 0.66);
   --track: rgba(20, 24, 34, 0.11);
   --border: rgba(20, 24, 34, 0.08);
-  --border-strong: rgba(20, 24, 34, 0.16);
+  --border-strong: rgba(20, 24, 34, 0.14);
+  --capsule-border: rgba(20, 24, 34, 0.085);
   --rim-glow: rgba(255, 255, 255, 0.85);
   --text: #15171c;
   --text-secondary: rgba(21, 23, 28, 0.74);
@@ -50,7 +52,8 @@
   --card-subtle: #20242c;
   --track: #282d37;
   --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.11);
+  --capsule-border: rgba(255, 255, 255, 0.05);
   --rim-glow: rgba(76, 139, 245, 0.25);
   --text: #f3f4f6;
   --text-secondary: #9ca3af;
@@ -71,7 +74,8 @@
   --card-subtle: #f3f1e9;
   --track: #e7e4da;
   --border: rgba(20, 20, 19, 0.075);
-  --border-strong: rgba(20, 20, 19, 0.16);
+  --border-strong: rgba(20, 20, 19, 0.14);
+  --capsule-border: rgba(20, 20, 19, 0.08);
   --rim-glow: rgba(217, 119, 87, 0.22);
   --text: #141413;
   --text-secondary: #5c5b57;
@@ -92,7 +96,8 @@
   --card-subtle: #2b2a28;
   --track: #343330;
   --border: rgba(255, 255, 255, 0.075);
-  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-strong: rgba(255, 255, 255, 0.11);
+  --capsule-border: rgba(255, 255, 255, 0.05);
   --rim-glow: rgba(217, 119, 87, 0.28);
   --text: #ececec;
   --text-secondary: #a1a09a;
@@ -149,8 +154,11 @@ body,
   background: var(--shell-bg);
   backdrop-filter: var(--shell-blur);
   -webkit-backdrop-filter: var(--shell-blur);
+  background-clip: padding-box;
+  -webkit-background-clip: padding-box;
   border-radius: 15px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--capsule-border);
+  outline: none;
   overflow: hidden;
 }
 
@@ -492,8 +500,13 @@ body,
   background: var(--shell-bg);
   backdrop-filter: var(--shell-blur);
   -webkit-backdrop-filter: var(--shell-blur);
-  border: 1px solid var(--border-strong);
+  background-clip: padding-box;
+  -webkit-background-clip: padding-box;
+  border: 1px solid var(--capsule-border);
   border-radius: 14px;
+  outline: none;
+  box-shadow: none;
+  overflow: hidden;
   align-items: center;
   justify-content: flex-start;
   padding: 5px 8px;
@@ -1412,8 +1425,164 @@ select {
   font-size: 11px;
   color: var(--text-muted);
 }
-.mcp-host-meta strong {
-  font-size: 12px;
+  .mcp-host-meta strong {
+    font-size: 12px;
+    color: var(--text);
+    font-weight: 600;
+  }
+
+/* ==================== v1.3 Magnetic Edge Auto-Hide, Ledger, ROI Audit & Webhook ==================== */
+.dock-edge-sliver {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--shell-bg);
+  background-clip: padding-box;
+  -webkit-background-clip: padding-box;
+  border: 1px solid var(--capsule-border);
+  overflow: hidden;
+  cursor: pointer;
+}
+.dock-edge-sliver.edge-left,
+.dock-edge-sliver.edge-right {
+  width: 10px;
+  height: 54px;
+  border-radius: 999px;
+}
+.dock-edge-sliver.edge-top {
+  width: 64px;
+  height: 10px;
+  border-radius: 999px;
+}
+.dock-edge-glow {
+  width: 4px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--bar);
+  box-shadow: 0 0 8px var(--bar);
+}
+.dock-edge-sliver.edge-top .dock-edge-glow {
+  width: 36px;
+  height: 4px;
+}
+.dock-edge-sliver.lv-warn .dock-edge-glow {
+  background: var(--bar-warn);
+  box-shadow: 0 0 8px var(--bar-warn);
+}
+.dock-edge-sliver.lv-critical .dock-edge-glow {
+  background: var(--bar-critical);
+  box-shadow: 0 0 8px var(--bar-critical);
+}
+
+.ledger-top-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ledger-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.ledger-kpi {
+  background: var(--card-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.ledger-kpi-val {
+  font-size: 14px;
+  font-weight: 700;
   color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.ledger-kpi-val.critical,
+.text-crit {
+  color: var(--bar-critical);
+}
+.ledger-kpi-lbl {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.ledger-card {
+  gap: 7px;
+}
+
+.ledger-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ledger-subline {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.roi-pill {
+  font-size: 10px;
   font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--bar);
+}
+.roi-pill.high_value {
+  background: rgba(16, 185, 129, 0.15);
+  color: #10b981;
+}
+.roi-pill.underused {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--bar-warn);
+}
+
+.renewal-tag {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.ledger-chart {
+  flex-shrink: 0;
+}
+
+.ledger-metrics-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+}
+.ledger-metrics-strip strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.sub-edit-row,
+.webhook-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sub-edit-row input {
+  min-width: 0;
+}
+.webhook-row input {
+  flex: 1;
+  min-width: 0;
 }

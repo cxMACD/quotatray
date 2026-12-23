@@ -10,6 +10,7 @@ pub mod gemini;
 pub mod qoder;
 pub mod trae;
 pub mod web_agents;
+pub mod windsurf;
 pub mod zcode_buddy;
 
 use crate::cache::StabilityCache;
@@ -116,11 +117,40 @@ pub async fn fetch_all(
     let qoder_tok = cfg.qoder_token.as_deref();
     let qoder_reg = cfg.qoder_region.as_str();
     let cb_tok = cfg.codebuddy_token.as_deref();
+    let ali_key = cfg.aliyun_api_key.clone().or_else(|| {
+        cfg.accounts
+            .iter()
+            .find(|a| a.kind == "aliyun" || a.kind == "aliyun-coding")
+            .and_then(|a| a.resolve_key())
+    });
+
+    let resolve_builtin_key = |kind: &str, envs: &[&str]| -> Option<(String, Option<String>)> {
+        if let Some(acc) = cfg.accounts.iter().find(|a| a.kind == kind)
+            && let Some(k) = acc.resolve_key()
+        {
+            return Some((k, acc.base_url.clone()));
+        }
+        for e in envs {
+            if let Ok(v) = std::env::var(e)
+                && !v.trim().is_empty()
+            {
+                return Some((v.trim().to_string(), None));
+            }
+        }
+        None
+    };
+
+    let glm_cred = resolve_builtin_key("glm", &["ZHIPU_API_KEY", "GLM_API_KEY"]);
+    let mm_cred = resolve_builtin_key("minimax", &["MINIMAX_API_KEY"]);
+    let ds_cred = resolve_builtin_key("deepseek", &["DEEPSEEK_API_KEY"]);
+    let sf_cred = resolve_builtin_key("siliconflow", &["SILICONFLOW_API_KEY"]);
+    let or_cred = resolve_builtin_key("openrouter", &["OPENROUTER_API_KEY"]);
 
     let builtin_fut = async {
         let (
             p_ag,
             p_chatgpt,
+            p_claude_web,
             p_grok,
             p_muse,
             p_claude,
@@ -130,14 +160,21 @@ pub async fn fetch_all(
             p_zcode,
             p_cb,
             p_cursor,
+            p_windsurf,
             p_copilot,
             p_gemini,
             p_kimi,
             p_aliyun,
             p_volc,
+            p_glm,
+            p_mm,
+            p_ds,
+            p_sf,
+            p_or,
         ) = tokio::join!(
             run_slot!("antigravity", "Antigravity", "ide", antigravity::fetch(ctx)),
             run_slot!("chatgpt-web", "ChatGPT & Dots", "web", web_agents::fetch_chatgpt_web(ctx)),
+            run_slot!("claude-web", "Claude 网页版", "web", web_agents::fetch_claude_web()),
             run_slot!("grok-web", "Grok / Grok Bot", "web", web_agents::fetch_grok_web()),
             run_slot!("muse-web", "Meta Muse", "web", web_agents::fetch_muse_web()),
             run_slot!("claude", "Claude Code", "cli", claude::fetch(ctx)),
@@ -147,15 +184,47 @@ pub async fn fetch_all(
             run_slot!("zcode", "ZCode", "ide", zcode_buddy::fetch_zcode(ctx)),
             run_slot!("codebuddy", "WorkBuddy", "ide", zcode_buddy::fetch_codebuddy(ctx, cb_tok)),
             run_slot!("cursor", "Cursor", "ide", cursor::fetch(ctx, cursor_tok)),
+            run_slot!("windsurf", "Windsurf", "ide", windsurf::fetch(ctx)),
             run_slot!("copilot", "GitHub Copilot", "ide", copilot::fetch(ctx)),
             run_slot!("gemini", "Gemini CLI", "cli", gemini::fetch(ctx)),
             run_slot!("kimi-code", "Kimi Code", "codingPlan", coding_plans::fetch_kimi_code(ctx, None)),
-            run_slot!("aliyun-coding", "阿里云 Coding Plan", "codingPlan", coding_plans::fetch_aliyun_coding(ctx, None)),
+            run_slot!("aliyun-coding", "阿里云 Coding Plan", "codingPlan", coding_plans::fetch_aliyun_coding(ctx, ali_key.as_deref())),
             run_slot!("volcengine-coding", "火山方舟 Coding Plan", "codingPlan", coding_plans::fetch_volcengine_coding(ctx, None)),
+            run_slot!("glm-coding", "智谱 GLM Coding", "codingPlan", async {
+                match &glm_cred {
+                    Some((k, b)) => coding_plans::fetch_glm(ctx, k, b.as_deref()).await,
+                    None => Err(FetchError::NotConfigured("在设置 → Coding Plan 中添加智谱 API Key 即可同步 5h / 周额度".into())),
+                }
+            }),
+            run_slot!("minimax-coding", "MiniMax Coding", "codingPlan", async {
+                match &mm_cred {
+                    Some((k, b)) => coding_plans::fetch_minimax(ctx, k, b.as_deref()).await,
+                    None => Err(FetchError::NotConfigured("在设置 → Coding Plan 中添加 MiniMax API Key 即可同步套餐余量".into())),
+                }
+            }),
+            run_slot!("deepseek", "DeepSeek", "balance", async {
+                match &ds_cred {
+                    Some((k, _)) => balances::fetch_deepseek(ctx, k).await,
+                    None => Err(FetchError::NotConfigured("在设置 → API 余额中添加 DeepSeek API Key 即可实时查看余额".into())),
+                }
+            }),
+            run_slot!("siliconflow", "硅基流动", "balance", async {
+                match &sf_cred {
+                    Some((k, b)) => balances::fetch_siliconflow(ctx, k, b.as_deref()).await,
+                    None => Err(FetchError::NotConfigured("在设置 → API 余额中添加硅基流动 API Key 即可实时查看余额".into())),
+                }
+            }),
+            run_slot!("openrouter", "OpenRouter", "balance", async {
+                match &or_cred {
+                    Some((k, _)) => balances::fetch_openrouter(ctx, k).await,
+                    None => Err(FetchError::NotConfigured("在设置 → API 余额中添加 OpenRouter API Key 即可查看剩余 Credits".into())),
+                }
+            }),
         );
         [
-            p_ag, p_chatgpt, p_grok, p_muse, p_claude, p_codex, p_trae, p_qoder, p_zcode, p_cb,
-            p_cursor, p_copilot, p_gemini, p_kimi, p_aliyun, p_volc,
+            p_ag, p_chatgpt, p_claude_web, p_grok, p_muse, p_claude, p_codex, p_trae, p_qoder,
+            p_zcode, p_cb, p_cursor, p_windsurf, p_copilot, p_gemini, p_kimi, p_aliyun, p_volc,
+            p_glm, p_mm, p_ds, p_sf, p_or,
         ]
         .into_iter()
         .flatten()
@@ -266,6 +335,9 @@ pub async fn fetch_local_fast(
         if snap.status == crate::model::ProviderStatus::Ok {
             cache.update_healthy_direct(snap.clone());
             map.insert(id.to_string(), snap);
+        } else if matches!(&snap.status, crate::model::ProviderStatus::Error { message } if message.contains("已过期")) {
+            cache.evict(id);
+            map.insert(id.to_string(), snap);
         } else {
             map.entry(id.to_string()).or_insert(snap);
         }
@@ -277,27 +349,42 @@ pub async fn fetch_local_fast(
     if enabled("chatgpt-web") {
         apply_local("chatgpt-web", "ChatGPT & Dots", "web", web_agents::fetch_chatgpt_web(ctx).await);
     }
+    if enabled("claude-web") {
+        apply_local("claude-web", "Claude 网页版", "web", web_agents::fetch_claude_web().await);
+    }
     if enabled("grok-web") {
         apply_local("grok-web", "Grok / Grok Bot", "web", web_agents::fetch_grok_web().await);
     }
     if enabled("muse-web") {
         apply_local("muse-web", "Meta Muse", "web", web_agents::fetch_muse_web().await);
     }
+    if enabled("windsurf") {
+        apply_local("windsurf", "Windsurf", "ide", windsurf::fetch(ctx).await);
+    }
     if enabled("aliyun-coding") {
-        let res = web_agents::read_cached_web_provider("aliyun-coding", now_ms()).ok_or_else(|| {
-            FetchError::NotConfigured(
-                "点击「用 Turbo 浏览器同步」打开百炼 Coding Plan 控制台自动同步额度".into(),
-            )
-        });
+        let res = match web_agents::lookup_cached_web_provider("aliyun-coding", now_ms()) {
+            web_agents::WebCacheLookup::Fresh(f) => Ok(f),
+            web_agents::WebCacheLookup::Expired { age_ms, .. } => Err(FetchError::Failed(format!(
+                "百炼网页登录缓存已过期（{} 天前），请重新同步或填 API Key 探测限流",
+                (age_ms / 86_400_000).max(1)
+            ))),
+            web_agents::WebCacheLookup::Missing => Err(FetchError::NotConfigured(
+                "点击「静默读取 / 打开网页 ↗」同步百炼 Coding Plan 控制台".into(),
+            )),
+        };
         apply_local("aliyun-coding", "阿里云 Coding Plan", "codingPlan", res);
     }
     if enabled("volcengine-coding") {
-        let res =
-            web_agents::read_cached_web_provider("volcengine-coding", now_ms()).ok_or_else(|| {
-                FetchError::NotConfigured(
-                    "点击「用 Turbo 浏览器同步」打开火山方舟订阅页自动同步，或在设置中填 AK:SK".into(),
-                )
-            });
+        let res = match web_agents::lookup_cached_web_provider("volcengine-coding", now_ms()) {
+            web_agents::WebCacheLookup::Fresh(f) => Ok(f),
+            web_agents::WebCacheLookup::Expired { age_ms, .. } => Err(FetchError::Failed(format!(
+                "火山方舟网页缓存已过期（{} 天前），请重新同步或在设置填 AK:SK",
+                (age_ms / 86_400_000).max(1)
+            ))),
+            web_agents::WebCacheLookup::Missing => Err(FetchError::NotConfigured(
+                "点击「静默读取 / 打开网页 ↗」同步火山方舟订阅页，或在设置中填 AK:SK".into(),
+            )),
+        };
         apply_local("volcengine-coding", "火山方舟 Coding Plan", "codingPlan", res);
     }
     if enabled("claude")
@@ -335,6 +422,7 @@ pub async fn fetch_local_fast(
     let canonical_order = [
         "antigravity",
         "chatgpt-web",
+        "claude-web",
         "grok-web",
         "muse-web",
         "claude",
@@ -344,11 +432,17 @@ pub async fn fetch_local_fast(
         "zcode",
         "codebuddy",
         "cursor",
+        "windsurf",
         "copilot",
         "gemini",
         "kimi-code",
         "aliyun-coding",
         "volcengine-coding",
+        "glm-coding",
+        "minimax-coding",
+        "deepseek",
+        "siliconflow",
+        "openrouter",
     ];
     let mut ordered = Vec::with_capacity(map.len());
     for id in canonical_order {

@@ -311,4 +311,64 @@ describe("QuotaTray Whitelist App Picker, Web Agents & Credits-Only Rules", () =
     expect(dockC.querySelectorAll("button.dock-slot").length).toBe(3);
     expect(dockC.querySelector(".dock-folded-badge")).toBeNull();
   });
+
+  it("renders v1.3 Ledger & ROI Audit view, 23-app ecosystem catalog, and honest rate-limit / expired dock badges", () => {
+    const { container } = render(<App />);
+
+    // Open v1.3 Ledger & Subscription ROI Audit from header "复盘" pill
+    fireEvent.click(screen.getByText("复盘"));
+    expect(screen.getByText(/额度消耗复盘账本 & 订阅回本体检/)).toBeTruthy();
+    expect(screen.getByText(/我的 AI 额度装备卡/)).toBeTruthy();
+    expect(container.querySelectorAll("svg.ledger-chart").length).toBeGreaterThan(0);
+
+    // Switch 7d <-> 24h curve horizon
+    fireEvent.click(screen.getByText("24h"));
+    expect(screen.getAllByText(/24h 累计消耗:/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByText("返回额度列表"));
+
+    // Verify 7A expanded 23-app ecosystem in AppPicker
+    fireEvent.click(screen.getByText("+ 应用"));
+    expect(screen.getByText("Claude 网页版 (claude.ai)")).toBeTruthy();
+    expect(screen.getByText("智谱 GLM Coding Plan")).toBeTruthy();
+    expect(screen.getByText("MiniMax Coding Plan")).toBeTruthy();
+    expect(screen.getByText("Windsurf (Codeium)")).toBeTruthy();
+    expect(screen.getByText("DeepSeek 开放平台")).toBeTruthy();
+    expect(screen.getByText("硅基流动 SiliconFlow")).toBeTruthy();
+    expect(screen.getByText("OpenRouter")).toBeTruthy();
+
+    // Verify 4A honest rate-limit ("限流") and expired ("过期") badges on MiniCapsule
+    const now = Date.now();
+    const truthSnaps: ProviderSnapshot[] = [
+      {
+        id: "aliyun-coding",
+        name: "阿里云 Coding Plan",
+        category: "codingPlan",
+        plan: "百炼 Coding Plan · 限流中",
+        source: "API",
+        status: { kind: "ok" },
+        fetchedAt: now,
+        windows: [
+          { id: "5h", label: "5 小时限流窗口", usedPercent: 100, resetsAt: now + 1800_000, windowSeconds: 18000, detail: "已触发限流" },
+          { id: "monthly", label: "每月限额", usedPercent: 7.29, resetsAt: null, windowSeconds: 2592000, detail: null },
+        ],
+      },
+      {
+        id: "volcengine-coding",
+        name: "火山方舟 Coding Plan",
+        category: "codingPlan",
+        plan: null,
+        source: "",
+        status: { kind: "error", message: "火山方舟网页缓存已过期（12 天前）" },
+        fetchedAt: now,
+        windows: [],
+      },
+    ];
+    const truthCfg: Config = {
+      ...DEFAULT_CONFIG,
+      enabledApps: ["aliyun-coding", "volcengine-coding"],
+    };
+    render(<MiniCapsule snaps={truthSnaps} config={truthCfg} inTauri={false} />);
+    expect(screen.getByText("限流")).toBeTruthy();
+    expect(screen.getByText("过期")).toBeTruthy();
+  });
 });
