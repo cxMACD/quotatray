@@ -42,12 +42,27 @@ pub struct Config {
     /// Optional remembered physical screen coordinates of the dragged desktop dock strip.
     pub capsule_x: Option<i32>,
     pub capsule_y: Option<i32>,
+    /// Optional pinned provider ID displayed when the desktop capsule is shrunk/minimized (`None` = auto most urgent).
+    pub capsule_mini_provider: Option<String>,
+    /// Optional pinned sub-window ID within `capsule_mini_provider` (e.g. `"Gemini:weekly"`).
+    pub capsule_mini_window: Option<String>,
     /// Global shortcut to toggle the tray popover.
     pub hotkey: String,
     /// Automatic update mode (`1A`): "silent" (default) | "download" | "notify" | "off"
     pub auto_update_mode: String,
     /// Fire an immediate recovery notification as soon as a rate-limited/exhausted pool unlocks (`8A`).
     pub notify_on_recovery: bool,
+    /// Detect runaway burn spikes (e.g. agent infinite loop burning >18%/h on 5h or >6%/h on weekly windows).
+    pub burn_spike_alert: bool,
+    /// Hours before reset to trigger the unused-quota harvest alarm (`0` = disabled, default `4`).
+    pub harvest_alarm_hours: u64,
+    /// Minimum unused % required to trigger the harvest alarm (default `40.0`).
+    pub harvest_alarm_min_remaining: f64,
+    /// Active focus profile ID (`"coding" | "sprint" | "minimal"` or custom ID).
+    pub active_profile: Option<String>,
+    /// Optional user-customized focus profiles (empty falls back to built-in presets in UI).
+    #[serde(default)]
+    pub focus_profiles: Vec<FocusProfile>,
     /// Optional remote webhook URL (Feishu / DingTalk / WeCom / Bark / Telegram / generic JSON) for rate-limit alerts (`11A`).
     pub webhook_url: Option<String>,
     /// Whitelist of provider IDs explicitly chosen by the user to display in the panel & dock bar.
@@ -59,6 +74,9 @@ pub struct Config {
     pub disabled: Vec<String>,
     /// Provider IDs hidden specifically from the desktop dock/tab bar (capsule) while still monitored in the main panel.
     pub capsule_hidden: Vec<String>,
+    /// Optional remembered browser ID for interactive web login ("ego" | "turbo" | "chrome" | "edge" | "system").
+    /// `None` means always ask the user which browser to open.
+    pub preferred_login_browser: Option<String>,
     /// Optional pasted tokens for IDEs & Coding Plans (all sealed on disk with OS DPAPI).
     pub cursor_token: Option<String>,
     pub trae_token: Option<String>,
@@ -70,6 +88,8 @@ pub struct Config {
     pub codebuddy_token: Option<String>,
     /// Optional Alibaba Cloud Bailian Coding Plan API Key for `4A` live `429` rate-limit probe.
     pub aliyun_api_key: Option<String>,
+    /// Optional Vercel Access Token for official REST API plan & usage verification (DPAPI-sealed).
+    pub vercel_token: Option<String>,
     /// Optional per-provider subscription cost & renewal metadata (`10A`).
     #[serde(default)]
     pub subscriptions: Vec<SubscriptionMeta>,
@@ -96,19 +116,27 @@ impl Default for Config {
             capsule_orientation: "horizontal".into(),
             capsule_style: "bars".into(),
             capsule_ghost: true,
-            capsule_edge_snap: true,
+            capsule_edge_snap: false,
             capsule_click_through: false,
             capsule_auto_hide_fullscreen: true,
             capsule_x: None,
             capsule_y: None,
+            capsule_mini_provider: None,
+            capsule_mini_window: None,
             hotkey: "Alt+Q".into(),
             auto_update_mode: "silent".into(),
             notify_on_recovery: true,
+            burn_spike_alert: true,
+            harvest_alarm_hours: 4,
+            harvest_alarm_min_remaining: 40.0,
+            active_profile: None,
+            focus_profiles: vec![],
             webhook_url: None,
             enabled_apps: vec!["antigravity".into()],
             auto_discover: false,
             disabled: vec![],
             capsule_hidden: vec![],
+            preferred_login_browser: None,
             cursor_token: None,
             trae_token: None,
             trae_region: "cn".into(),
@@ -116,10 +144,38 @@ impl Default for Config {
             qoder_region: "cn".into(),
             codebuddy_token: None,
             aliyun_api_key: None,
+            vercel_token: None,
             subscriptions: vec![],
             accounts: vec![],
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusProfile {
+    pub id: String,
+    pub label: String,
+    #[serde(default = "default_capsule_style")]
+    pub capsule_style: String,
+    #[serde(default)]
+    pub capsule_minimized: bool,
+    #[serde(default)]
+    pub capsule_smart_focus: bool,
+    #[serde(default)]
+    pub capsule_mini_provider: Option<String>,
+    #[serde(default)]
+    pub capsule_mini_window: Option<String>,
+    #[serde(default = "default_warn_pct")]
+    pub warn_percent: f64,
+}
+
+fn default_capsule_style() -> String {
+    "bars".into()
+}
+
+fn default_warn_pct() -> f64 {
+    80.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -220,6 +276,7 @@ pub fn load_from(path: &Path) -> Result<Config, String> {
     unseal_slot(&mut cfg.qoder_token)?;
     unseal_slot(&mut cfg.codebuddy_token)?;
     unseal_slot(&mut cfg.aliyun_api_key)?;
+    unseal_slot(&mut cfg.vercel_token)?;
     unseal_slot(&mut cfg.webhook_url)?;
     for acc in &mut cfg.accounts {
         unseal_slot(&mut acc.api_key)?;
@@ -237,6 +294,15 @@ pub fn parse(text: &str) -> Result<Config, serde_json::Error> {
     cfg.poll_minutes = cfg.poll_minutes.clamp(1, 60);
     cfg.warn_percent = cfg.warn_percent.clamp(5.0, 99.0);
     cfg.critical_percent = cfg.critical_percent.clamp(cfg.warn_percent + 1.0, 100.0);
+    cfg.harvest_alarm_hours = cfg.harvest_alarm_hours.min(48);
+    cfg.harvest_alarm_min_remaining = cfg.harvest_alarm_min_remaining.clamp(5.0, 95.0);
+    if cfg.capsule_mini_provider.as_deref().is_some_and(|s| s.trim().is_empty()) {
+        cfg.capsule_mini_provider = None;
+        cfg.capsule_mini_window = None;
+    }
+    if cfg.capsule_mini_window.as_deref().is_some_and(|s| s.trim().is_empty()) {
+        cfg.capsule_mini_window = None;
+    }
     if !matches!(
         cfg.theme.as_str(),
         "obsidian-glass" | "frost-glass" | "antigravity-dark" | "claude-light" | "claude-dark" | "system"
@@ -254,6 +320,13 @@ pub fn parse(text: &str) -> Result<Config, serde_json::Error> {
     }
     if !matches!(cfg.lang.as_str(), "zh" | "en" | "system") {
         cfg.lang = "zh".into();
+    }
+    if let Some(ref b) = cfg.preferred_login_browser {
+        let norm = b.trim().to_ascii_lowercase();
+        cfg.preferred_login_browser = match norm.as_str() {
+            "ego" | "turbo" | "chrome" | "edge" | "system" => Some(norm),
+            _ => None,
+        };
     }
     if !matches!(
         cfg.auto_update_mode.as_str(),
@@ -298,6 +371,7 @@ pub fn save_to(path: &Path, cfg: &Config) -> Result<(), String> {
     seal_slot(&mut disk_cfg.qoder_token)?;
     seal_slot(&mut disk_cfg.codebuddy_token)?;
     seal_slot(&mut disk_cfg.aliyun_api_key)?;
+    seal_slot(&mut disk_cfg.vercel_token)?;
     seal_slot(&mut disk_cfg.webhook_url)?;
     for acc in &mut disk_cfg.accounts {
         seal_slot(&mut acc.api_key)?;
@@ -344,9 +418,12 @@ mod tests {
         assert_eq!(c.accounts.len(), 1);
         assert_eq!(c.accounts[0].resolve_key().as_deref(), Some("sk-1"));
 
-        let c_off = parse(r#"{"launchAtLogin": false, "capsuleMinimized": true}"#).unwrap();
+        let c_off = parse(r#"{"launchAtLogin": false, "capsuleMinimized": true, "preferredLoginBrowser": "EGO"}"#).unwrap();
         assert!(!c_off.launch_at_login);
         assert!(c_off.capsule_minimized);
+        assert_eq!(c_off.preferred_login_browser.as_deref(), Some("ego"));
+        let c_bad = parse(r#"{"preferredLoginBrowser": "unknown-browser"}"#).unwrap();
+        assert!(c_bad.preferred_login_browser.is_none());
     }
 
     #[test]

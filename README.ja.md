@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 [![Platform: Windows & macOS](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0078d4.svg)](#インストールとダウンロード)
-[![Release: v1.4.0](https://img.shields.io/badge/Release-v1.4.0-10b981.svg)](CHANGELOG.md)
+[![Release: v1.5.0](https://img.shields.io/badge/Release-v1.5.0-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 [![バグ報告](https://img.shields.io/badge/Bug%20Feedback-342175320%40qq.com-ec4899.svg)](mailto:342175320@qq.com)
 
@@ -16,9 +16,13 @@
 
 ![QuotaTray v1.1 スクリーンショット](docs/screenshot.png)
 
-## ✨ v1.3 の主な特徴
+## ✨ v1.5 の主な特徴
 
-1. **SHA-256 検証付きフルオート・サイレント熱更新**
+1. **Vercel 総合利用量＆AI プラン対応＋ログインブラウザ選択（ego 対応）**
+   - `vercel.com/~/usage` のクレジット残高・帯域・AI Gateway・v0 利用量を無窓同期（DPAPI 暗号化 Token 直結にも対応）。「Web で開く ↗」で **ego / Turbo / Chrome / Edge / システム既定** から選択してデフォルトプロファイルで開けます。
+2. **最小化カプセルのピン留め固定・2段ツールバー・5つのスマート機能**
+   - フローティングバーのピンボタン・右クリックメニュー・各行 `📌`・設定画面の 4 箇所で縮小時の表示プラン／サブプールを自由固定。さらに暴走消費アラート、リセット前アラーム、複数アカウント合計ロールアップ、フォーカスプリセット切替、30 日間 CSV/JSON 出力を搭載。
+3. **SHA-256 検証付きフルオート・サイレント熱更新**
    - 起動 45 秒後および 6 時間ごとに自動チェック。`SHA256SUMS.txt` を厳密検証した上で、ポータブル単一 `.exe` 版はその場でインプレース置換（自動起動レジストリや MCP パスを維持）、インストーラー版はサイレント更新を実行します。
 2. **公式リアルタイム RPC 直結＆レート制限の即時検知**
    - Antigravity のローカル `LanguageServer` 公式 RPC (`RetrieveUserQuotaSummary`) に `<15ms` で直結。複数ブラウザ（`Turbo` / `ego-browser` / `Chrome` / `Edge`）のマルチプロファイル同期に加え、Alibaba Bailian の `HTTP 429` リアルタイム制限プローブと 2 時間キャッシュ期限切れ保護を搭載。
@@ -57,11 +61,11 @@
 
 | パッケージ | 対応 OS / アーキテクチャ | 用途 |
 |---|---|---|
-| `QuotaTray_1.4.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 標準インストーラー版（NSIS・推奨） |
-| `QuotaTray_1.4.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | インストール不要のポータブル単一 `.exe` 版 |
-| `QuotaTray_1.4.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 法人・エンタープライズ展開向け MSI 版 |
-| `QuotaTray_1.4.0_aarch64.dmg` | macOS Apple Silicon (M1–M4) | macOS メニューバー＆ドックバー版（Apple Silicon） |
-| `QuotaTray_1.4.0_x64.dmg` | macOS Intel (`x86_64`) | macOS メニューバー版（Intel Mac） |
+| `QuotaTray_1.5.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 標準インストーラー版（NSIS・推奨） |
+| `QuotaTray_1.5.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | インストール不要のポータブル単一 `.exe` 版 |
+| `QuotaTray_1.5.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 法人・エンタープライズ展開向け MSI 版 |
+| `QuotaTray_1.5.0_aarch64.dmg` | macOS Apple Silicon (M1–M4) | macOS メニューバー＆ドックバー版（Apple Silicon） |
+| `QuotaTray_1.5.0_x64.dmg` | macOS Intel (`x86_64`) | macOS メニューバー版（Intel Mac） |
 
 > 起動後はいつでも **`Alt+Q`** ショートカットですりガラス調パネルを呼び出し・収納できます。
 

@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-const MAX_SAMPLES_PER_WINDOW: usize = 180;
-const RETENTION_WINDOW_MS: i64 = 7 * 86_400_000;
+const MAX_SAMPLES_PER_WINDOW: usize = 360;
+const RETENTION_WINDOW_MS: i64 = 30 * 86_400_000;
 const HEARTBEAT_INTERVAL_MS: i64 = 30 * 60_000;
 const MIN_DELTA_PCT: f64 = 0.15;
 const SHORT_HORIZON_MS: i64 = 20 * 60_000;
@@ -68,6 +68,39 @@ pub struct LedgerReport {
     pub total_throttles_7d: usize,
     pub total_monthly_cny_equiv: f64,
     pub entries: Vec<ProviderLedgerEntry>,
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
+}
+
+/// Formats the ledger report as UTF-8 BOM RFC-4180 CSV so Windows Excel opens Chinese headers cleanly.
+pub fn ledger_to_csv(report: &LedgerReport) -> String {
+    let mut lines = vec![
+        "\u{feff}provider_id,name,plan,burn_24h_pct,burn_7d_pct,peak_used_7d_pct,throttle_count_7d,tracked_hours,roi_grade,monthly_price,currency,renewal_in_days".to_string(),
+    ];
+    for e in &report.entries {
+        lines.push(format!(
+            "{},{},{},{:.1},{:.1},{:.1},{},{:.1},{},{},{},{}",
+            csv_escape(&e.id),
+            csv_escape(&e.name),
+            csv_escape(e.plan.as_deref().unwrap_or("")),
+            e.burn_24h_pct,
+            e.burn_7d_pct,
+            e.peak_used_7d_pct,
+            e.throttle_count_7d,
+            e.tracked_hours,
+            csv_escape(&e.roi_grade),
+            e.monthly_price.map(|p| format!("{p:.2}")).unwrap_or_default(),
+            csv_escape(&e.currency),
+            e.renewal_in_days.map(|d| d.to_string()).unwrap_or_default(),
+        ));
+    }
+    lines.join("\r\n") + "\r\n"
 }
 
 pub fn telemetry_path() -> PathBuf {
@@ -456,5 +489,9 @@ mod tests {
         assert_eq!(report.total_throttles_7d, 1);
         assert_eq!(report.entries[0].burn_7d_pct, 12.0);
         assert_eq!(report.entries[0].roi_grade, "high_value");
+        let csv = ledger_to_csv(&report);
+        assert!(csv.starts_with('\u{feff}'));
+        assert!(csv.contains("provider_id,name,plan"));
+        assert!(csv.contains("antigravity"));
     }
 }

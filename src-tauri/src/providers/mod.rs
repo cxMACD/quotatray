@@ -166,6 +166,7 @@ pub async fn fetch_all(
             p_kimi,
             p_aliyun,
             p_volc,
+            p_vercel,
             p_glm,
             p_mm,
             p_ds,
@@ -190,6 +191,7 @@ pub async fn fetch_all(
             run_slot!("kimi-code", "Kimi Code", "codingPlan", coding_plans::fetch_kimi_code(ctx, None)),
             run_slot!("aliyun-coding", "阿里云 Coding Plan", "codingPlan", coding_plans::fetch_aliyun_coding(ctx, ali_key.as_deref())),
             run_slot!("volcengine-coding", "火山方舟 Coding Plan", "codingPlan", coding_plans::fetch_volcengine_coding(ctx, None)),
+            run_slot!("vercel-web", "Vercel", "web", web_agents::fetch_vercel_web(ctx, cfg.vercel_token.as_deref())),
             run_slot!("glm-coding", "智谱 GLM Coding", "codingPlan", async {
                 match &glm_cred {
                     Some((k, b)) => coding_plans::fetch_glm(ctx, k, b.as_deref()).await,
@@ -224,7 +226,7 @@ pub async fn fetch_all(
         [
             p_ag, p_chatgpt, p_claude_web, p_grok, p_muse, p_claude, p_codex, p_trae, p_qoder,
             p_zcode, p_cb, p_cursor, p_windsurf, p_copilot, p_gemini, p_kimi, p_aliyun, p_volc,
-            p_glm, p_mm, p_ds, p_sf, p_or,
+            p_vercel, p_glm, p_mm, p_ds, p_sf, p_or,
         ]
         .into_iter()
         .flatten()
@@ -387,6 +389,19 @@ pub async fn fetch_local_fast(
         };
         apply_local("volcengine-coding", "火山方舟 Coding Plan", "codingPlan", res);
     }
+    if enabled("vercel-web") {
+        let res = match web_agents::lookup_cached_web_provider("vercel-web", now_ms()) {
+            web_agents::WebCacheLookup::Fresh(f) => Ok(f),
+            web_agents::WebCacheLookup::Expired { age_ms, .. } => Err(FetchError::Failed(format!(
+                "Vercel 网页缓存已过期（{} 天前），请重新同步或在设置填 Token",
+                (age_ms / 86_400_000).max(1)
+            ))),
+            web_agents::WebCacheLookup::Missing => Err(FetchError::NotConfigured(
+                "点击「静默读取现有登录」或「打开网页 ↗」登录 vercel.com/~/usage，也可在设置填 Vercel Token".into(),
+            )),
+        };
+        apply_local("vercel-web", "Vercel", "web", res);
+    }
     if enabled("claude")
         && let Some(f) = claude::fetch_local_only()
     {
@@ -438,6 +453,7 @@ pub async fn fetch_local_fast(
         "kimi-code",
         "aliyun-coding",
         "volcengine-coding",
+        "vercel-web",
         "glm-coding",
         "minimax-coding",
         "deepseek",

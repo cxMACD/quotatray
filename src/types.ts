@@ -70,6 +70,23 @@ export type CapsuleOrientation = "horizontal" | "vertical";
 export type CapsuleStyle = "bars" | "rings";
 export type LangId = "zh" | "en" | "system";
 
+export interface LoginBrowserOption {
+  id: string;
+  label: string;
+  exePath?: string | null;
+}
+
+export interface FocusProfile {
+  id: string;
+  label: string;
+  capsuleStyle: CapsuleStyle;
+  capsuleMinimized: boolean;
+  capsuleSmartFocus: boolean;
+  capsuleMiniProvider?: string | null;
+  capsuleMiniWindow?: string | null;
+  warnPercent: number;
+}
+
 export interface Config {
   theme: ThemeId;
   lang: LangId;
@@ -91,14 +108,22 @@ export interface Config {
   capsuleGhost: boolean;
   capsuleX?: number | null;
   capsuleY?: number | null;
+  capsuleMiniProvider?: string | null;
+  capsuleMiniWindow?: string | null;
   hotkey: string;
   autoUpdateMode?: AutoUpdateMode;
   notifyOnRecovery?: boolean;
+  burnSpikeAlert?: boolean;
+  harvestAlarmHours?: number;
+  harvestAlarmMinRemaining?: number;
+  activeProfile?: string | null;
+  focusProfiles?: FocusProfile[];
   webhookUrl?: string | null;
   enabledApps: string[];
   autoDiscover: boolean;
   disabled: string[];
   capsuleHidden: string[];
+  preferredLoginBrowser?: string | null;
   cursorToken?: string | null;
   traeToken?: string | null;
   traeRegion: string;
@@ -106,6 +131,7 @@ export interface Config {
   qoderRegion: string;
   codebuddyToken?: string | null;
   aliyunApiKey?: string | null;
+  vercelToken?: string | null;
   subscriptions?: SubscriptionMeta[];
   accounts: CustomAccount[];
 }

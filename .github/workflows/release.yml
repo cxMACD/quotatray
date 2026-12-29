@@ -10,23 +10,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.4.0)"
+        description: "Release tag (e.g. v1.5.0)"
         required: false
-        default: "v1.4.0"
+        default: "v1.5.0"
 
 jobs:
-  build-matrix:
-    name: Build (${{ matrix.platform }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows-x64
-            os: windows-latest
-          - platform: macos-universal
-            os: macos-15-intel
-
+  build-windows:
+    name: Build (windows-x64)
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -36,19 +28,13 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
-        if: matrix.platform == 'windows-x64'
         with:
           targets: x86_64-pc-windows-msvc
-
-      - uses: dtolnay/rust-toolchain@stable
-        if: matrix.platform == 'macos-universal'
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          shared-key: rel-v2-${{ matrix.platform }}
+          shared-key: rel-v2-windows-x64
 
       - run: npm ci
       - run: npm test
@@ -59,7 +45,6 @@ jobs:
         run: cargo test
 
       - name: Build Windows Bundles (NSIS, MSI, Portable ZIP)
-        if: matrix.platform == 'windows-x64'
         shell: pwsh
         run: |
           $tagName = if ("${{ github.event.inputs.tag }}") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
@@ -79,8 +64,44 @@ jobs:
           Copy-Item "$relRoot/quotatray.exe", "README.md", "README.zh-CN.md", "README.ja.md", "LICENSE" $stage
           Compress-Archive -Path "$stage/*" -DestinationPath "$outDir/QuotaTray_${ver}_x64_portable.zip" -Force
 
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundles-windows-x64
+          path: dist-bundles/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build (macos-universal)
+    runs-on: macos-15-intel
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: rel-v2-macos-universal
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+      - name: Run Rust Tests
+        working-directory: src-tauri
+        run: cargo test
+
       - name: Build macOS Bundles (Apple Silicon aarch64 & Intel x64 DMGs)
-        if: matrix.platform == 'macos-universal'
         shell: bash
         run: |
           set -euo pipefail
@@ -103,16 +124,17 @@ jobs:
               "dist-bundles/QuotaTray_${VER}_${SLUG}_macos_app.zip"
           done
 
-      - name: Upload Matrix Artifacts
+      - name: Upload macOS Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: bundles-${{ matrix.platform }}
+          name: bundles-macos-universal
           path: dist-bundles/*
           if-no-files-found: error
 
   publish-release:
     name: Publish Unified GitHub Release
-    needs: build-matrix
+    needs: [build-windows, build-macos]
+    if: always() && needs.build-windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write

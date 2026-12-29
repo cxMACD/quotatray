@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 [![Platform: Windows & macOS](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0078d4.svg)](#安装与下载)
-[![Release: v1.4.0](https://img.shields.io/badge/Release-v1.4.0-10b981.svg)](CHANGELOG.md)
+[![Release: v1.5.0](https://img.shields.io/badge/Release-v1.5.0-10b981.svg)](CHANGELOG.md)
 [![Built with Tauri 2 & Rust](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React%2019-f97316.svg)](src-tauri/Cargo.toml)
 [![Bug 反馈邮箱](https://img.shields.io/badge/Bug%20%E5%8F%8D%E9%A6%88-342175320%40qq.com-ec4899.svg)](mailto:342175320@qq.com)
 
@@ -15,9 +15,12 @@
 
 ![QuotaTray v1.1 截图](docs/screenshot.png)
 
-## v1.3 核心亮点
+## v1.5 核心亮点
 
-- **1. 全自动静默原地热更新（`SHA-256` 强制校验）**：启动 45 秒首检 + 每 6 小时后台巡检，智能识别绿色单文件版（原地原子替换 `.exe`，保持注册表开机自启与 MCP 路径不变）与安装版（`NSIS /S` 静默升级）。
+- **1. 新增 Vercel 综合用量 & AI 套餐监控 + 网页登录浏览器自选（ego 优先）**：支持静默同步 `vercel.com/~/usage`（套餐信用额、带宽流量、AI Gateway 与 v0 用量）及可选 DPAPI 加密 Token 直连；点击「打开网页 ↗」不再硬拉取固定浏览器，弹窗自选 **ego / Turbo / Chrome / Edge / 系统默认** 主窗口登录态。
+- **2. 缩小胶囊自由钉选、双层零遮挡顶栏 & 一键恢复横条**：悬浮条控制栏、缩小胶囊右键菜单、卡片每行 `📌` 与设置页四处同步支持钉选指定套餐/子池（显示真实品牌图标）；拆分双层顶栏彻底消除 `复盘` 按钮遮挡，新增 `恢复横条 (N)` 一键恢复与设置页实时落盘，根治右侧边缘悬空折叠闪烁 Bug。
+- **3. 五大智能增强（暴烧急刹车 / 清仓闹钟 / 总池汇总 / 专注预设 / 30天账单导出）**：新增 Agent 死循环暴烧斜率警报（联动项目分析器点名最耗额仓库）、可配置临期重置清仓闹钟、多账号总池均余与满血推荐条、`日常写码 / 深夜冲刺 / 极简摸鱼` 一键预设，以及 30 天趋势归档与 Excel 友好 UTF-8 BOM CSV / JSON 账单导出。
+- **4. 全自动静默原地热更新（`SHA-256` 强制校验）**：启动 45 秒首检 + 每 6 小时后台巡检，智能识别绿色单文件版（原地原子替换 `.exe`，保持注册表开机自启与 MCP 路径不变）与安装版（`NSIS /S` 静默升级）。
 - **2. 零误差官方回环直连 & 阿里云百炼三重限流真值引擎**：Antigravity 直连本机 `LanguageServer` 官方实时接口（`<15ms`）；打通 `Turbo` / `ego-browser` / `Chrome` / `Edge` 多配置目录同步，新增百炼 Coding Plan `HTTP 429` 实时限流探针与 2 小时过期缓存诚实熔断，绝不拿旧缓存冒充满额。
 - **3. 7 天消耗复盘账本、订阅回本体检 & 脱敏装备分享卡**：内置 `24h / 7d` 消耗曲线、被限流次数统计、包月性价比体检评级（`高负载超值` / `利用率健康` / `轻度吃灰`）、同平台多账号并排监控、限流解封回血闹钟、远程飞书/钉钉/企微/Bark Webhook 挂机推送，以及一键生成高清脱敏 PNG 装备分享图。
 - **4. Win11 原生零白边毛玻璃、贴边磁吸隐藏 & 鼠标穿透 HUD**：通过 Win32 `DwmSetWindowAttribute` 彻底消除透明圆角/圆球系统白框；支持拖至屏幕边缘自动缩为 `8px` 呼吸灯条、鼠标点击穿透锁定 HUD、全屏游戏/演示自动隐身免打扰。
@@ -42,11 +45,11 @@
 
 | 安装包格式 | 平台架构 | 适用场景 |
 |---|---|---|
-| `QuotaTray_1.4.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 标准向导安装版（推荐 Windows 日常使用） |
-| `QuotaTray_1.4.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | 免安装绿色单文件便携版（解压即用） |
-| `QuotaTray_1.4.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 企业级 MSI 部署安装包 |
-| `QuotaTray_1.4.0_aarch64.dmg` | macOS Apple Silicon (M1~M4) | macOS 顶部菜单栏毛玻璃版（Apple 芯片） |
-| `QuotaTray_1.4.0_x64.dmg` | macOS Intel (`x86_64`) | macOS 顶部菜单栏毛玻璃版（Intel 芯片） |
+| `QuotaTray_1.5.0_x64-setup.exe` | Windows 10/11 x64 (~5.2 MB) | 标准向导安装版（推荐 Windows 日常使用） |
+| `QuotaTray_1.5.0_x64_portable.zip` | Windows 10/11 x64 (~4.3 MB) | 免安装绿色单文件便携版（解压即用） |
+| `QuotaTray_1.5.0_x64_en-US.msi` | Windows 10/11 x64 (~6.6 MB) | 企业级 MSI 部署安装包 |
+| `QuotaTray_1.5.0_aarch64.dmg` | macOS Apple Silicon (M1~M4) | macOS 顶部菜单栏毛玻璃版（Apple 芯片） |
+| `QuotaTray_1.5.0_x64.dmg` | macOS Intel (`x86_64`) | macOS 顶部菜单栏毛玻璃版（Intel 芯片） |
 
 ## 桌面 + 命令行双模
 

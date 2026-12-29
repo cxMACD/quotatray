@@ -3,6 +3,24 @@
 All notable changes to **QuotaTray** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-29
+
+### Added
+- **Vercel Usage & AI Plan Integration (`vercel-web` in `web_agents.rs`)**: Monitors `https://vercel.com/~/usage` (Pro/Hobby included credits `$used / $limit`, Fast Data Transfer, Edge Requests, Function Invocations, AI Gateway, and v0 usage) via zero-window browser session sync (with 2-hour TTL staleness protection & SSO redirect rejection) plus optional DPAPI-sealed Vercel Access Token REST API verification, complete with official black-and-white triangle brand icon.
+- **User-Selectable Web Login Browser Picker (`ego` / `Turbo` / `Chrome` / `Edge` / System Default)**: Replaced forced Turbo launching with a frosted-glass browser chooser modal opening directly in the user's main default profile (zero isolated directories or forced extensions), plus a "Remember my choice" checkbox and Settings dropdown.
+- **Minimized Capsule Plan & Sub-Window Pinning**: Pin any specific provider and sub-pool (e.g. `Antigravity · 周限 (Gemini)`) directly from the expanded floating capsule's new pin button, right-click menu on the minimized pill, per-window `📌` button on cards, or Settings dropdown — rendering the authentic `BrandIcon` when shrunk.
+- **Burn-Spike Guard & Agent Loop Alert (`alerts.rs`)**: Detects abnormal burn velocity surges (`>= 18%/h` on 5h windows or `>= 6%/h` on weekly windows, 30-min cooldown) and names the top burning local repository from `project_analytics`.
+- **Configurable Reset Harvest Alarm (`alerts.rs`)**: Customizable lead hours (`harvestAlarmHours`, default `4h`) and minimum unused threshold (`harvestAlarmMinRemaining`, default `40%`), with optional remote Webhook push.
+- **Multi-Account Pool Rollup Strip (`App.tsx`)**: Automatically displays combined average remaining % and the healthiest ready-to-switch account when 2+ percentage-tracked providers are online.
+- **Focus Profiles 1-Click Switcher (`Settings.tsx`)**: Switch between `日常写码 / Coding`, `深夜冲刺 / Sprint`, and `极简摸鱼 / Minimal` presets in one click (updating capsule style, smart focus, minimized mode, and warning threshold atomically).
+- **30-Day Local Trend Archive & UTF-8 BOM CSV / JSON Export (`telemetry.rs` & `LedgerView.tsx`)**: Extended retention to 30 days (`360` points/window) with 1-click Excel-friendly CSV and JSON ledger export to `Downloads`.
+
+### Fixed
+- **Floating Capsule Right-Edge Sliver & Menu Click Hijack**: Disabled right-edge auto-collapse that caused infinite expand/collapse blank-sliver loops on right-anchored capsules, defaulted `capsuleEdgeSnap` to `false`, raised horizontal width ceiling to `1400px` for 12+ apps, and exempted `.mini-pin-menu` from `handleStripPointerDown` drag capture.
+- **Two-Row Main Popover Header & Instant Restore Dock Button**: Split `.titlebar` and `.sub-toolbar` in the `412px` popover so the `复盘 / ROI` button is never occluded by right-side action icons; added an automatic `恢复横条 (N)` pill when apps are hidden from the dock bar, and persisted Settings dock app toggles immediately on click.
+- **Settings Layout Overlaps & Minimized Pill Visibility**: Refactored long Settings rows into vertical `.setting-stack` layouts, fixed `.q-metric` baseline alignment, removed `24%` ghost fadeout on minimized capsules/open pin menus, and themed `.mini-pin-menu` with CSS variables for light & dark themes.
+- **Resilient CI / Release Pipeline**: Decoupled `build-windows` and `build-macos` so GitHub macOS runner queue timeouts never block Windows + `SHA256SUMS.txt` releases from publishing.
+
 ## [1.4.0] - 2026-12-23
 
 ### Added

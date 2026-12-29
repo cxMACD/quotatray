@@ -16,6 +16,7 @@ export type BrandKey =
   | "minimax"
   | "aliyun"
   | "volcengine"
+  | "vercel"
   | "codebuddy"
   | "cursor"
   | "windsurf"
@@ -39,6 +40,7 @@ export function resolveBrandKey(id: string, name: string): BrandKey {
   if (s.includes("zcode")) return "zcode";
   if (s.includes("aliyun") || s.includes("阿里云") || s.includes("百炼") || s.includes("bailian")) return "aliyun";
   if (s.includes("volc") || s.includes("火山") || s.includes("方舟") || s.includes("ark")) return "volcengine";
+  if (s.includes("vercel") || s.includes("v0")) return "vercel";
   if (s.includes("glm") || s.includes("智谱") || s.includes("bigmodel")) return "glm";
   if (s.includes("kimi") || s.includes("moonshot")) return "kimi";
   if (s.includes("minimax")) return "minimax";
@@ -518,7 +520,15 @@ export function BrandIcon({
         </>
       )}
 
-      {/* 19. API Relay / cc-switch — Amber gradient squircle with crisp gateway lightning bolt */}
+      {/* 19. Vercel — Pure obsidian squircle with crisp white Vercel triangle */}
+      {brand === "vercel" && (
+        <>
+          <rect width="28" height="28" rx="7" fill="#0B0D12" />
+          <path d="M14 7.2L21.8 20.4H6.2L14 7.2Z" fill="#FFFFFF" />
+        </>
+      )}
+
+      {/* 20. API Relay / cc-switch — Amber gradient squircle with crisp gateway lightning bolt */}
       {brand === "relay" && (
         <>
           <defs>

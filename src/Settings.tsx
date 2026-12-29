@@ -63,6 +63,7 @@ const BUILTIN_CHANNELS: readonly [string, string, string][] = [
   ["muse-web", "Meta Muse (muse.ai)", "Meta Muse (muse.ai)"],
   ["aliyun-coding", "阿里云百炼 Coding Plan", "Alibaba Bailian Coding Plan"],
   ["volcengine-coding", "火山方舟 Coding Plan", "Volcengine Ark Coding Plan"],
+  ["vercel-web", "Vercel (用量 & AI 套餐)", "Vercel (Usage & AI)"],
   ["glm-coding", "智谱 GLM Coding Plan", "Zhipu GLM Coding Plan"],
   ["minimax-coding", "MiniMax Coding Plan", "MiniMax Coding Plan"],
   ["claude", "Claude Code", "Claude Code"],
@@ -316,14 +317,20 @@ export function Settings({
     onConfigPreview?.(next);
   };
 
+  const persistDockConfig = (next: Config) => {
+    setCfg(next);
+    onConfigPreview?.(next);
+    if (!demo) {
+      invoke("save_config", { cfg: next }).catch(() => {});
+    }
+  };
+
   const toggleDockApp = (id: string) => {
     const cur = cfg.capsuleHidden ?? [];
     const nextHidden = cur.includes(id)
       ? cur.filter((h) => h !== id)
       : [...cur, id];
-    const next = { ...cfg, capsuleHidden: nextHidden };
-    setCfg(next);
-    onConfigPreview?.(next);
+    persistDockConfig({ ...cfg, capsuleHidden: nextHidden });
   };
 
   // Build unified list of ALL selectable apps (built-in + discovered cc-switch + custom accounts)
@@ -369,16 +376,12 @@ export function Settings({
   );
 
   const selectAllDockApps = () => {
-    const next = { ...cfg, capsuleHidden: [] };
-    setCfg(next);
-    onConfigPreview?.(next);
+    persistDockConfig({ ...cfg, capsuleHidden: [] });
   };
 
   const selectPctOnlyDockApps = () => {
     const nonPctIds = dockCandidateApps.filter((a) => !a.hasPct).map((a) => a.id);
-    const next = { ...cfg, capsuleHidden: nonPctIds };
-    setCfg(next);
-    onConfigPreview?.(next);
+    persistDockConfig({ ...cfg, capsuleHidden: nonPctIds });
   };
 
   const handleTheme = (theme: ThemeId) => {
@@ -692,6 +695,128 @@ export function Settings({
             </div>
           </div>
 
+          <div className="setting-stack">
+            <span>{isEn ? "Focus Profile" : "专注场景预设"}</span>
+            <div className="seg-pair full-width">
+              {[
+                { id: "coding", zh: "日常写码", en: "Coding", style: "bars" as const, mini: false, smart: false, warn: 80 },
+                { id: "sprint", zh: "深夜冲刺", en: "Sprint", style: "rings" as const, mini: false, smart: true, warn: 70 },
+                { id: "minimal", zh: "极简摸鱼", en: "Minimal", style: "rings" as const, mini: true, smart: true, warn: 85 },
+              ].map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`seg-btn ${cfg.activeProfile === p.id ? "active" : ""}`}
+                  onClick={() =>
+                    setCfg({
+                      ...cfg,
+                      activeProfile: p.id,
+                      capsuleStyle: p.style,
+                      capsuleMinimized: p.mini,
+                      capsuleSmartFocus: p.smart,
+                      warnPercent: p.warn,
+                    })
+                  }
+                >
+                  {isEn ? p.en : p.zh}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="setting-stack">
+            <span>{isEn ? "Minimized Pill Plan" : "缩小后固定显示的套餐"}</span>
+            <select
+              className="full-select"
+              value={
+                cfg.capsuleMiniProvider
+                  ? `${cfg.capsuleMiniProvider}::${cfg.capsuleMiniWindow ?? ""}`
+                  : ""
+              }
+              onChange={(e) => {
+                const raw = e.target.value;
+                if (!raw) {
+                  setCfg({ ...cfg, capsuleMiniProvider: null, capsuleMiniWindow: null });
+                  return;
+                }
+                const [pid, wid] = raw.split("::");
+                setCfg({
+                  ...cfg,
+                  capsuleMiniProvider: pid,
+                  capsuleMiniWindow: wid || null,
+                });
+              }}
+            >
+              <option value="">{isEn ? "Auto (Most Urgent)" : "自动最紧急"}</option>
+              {allSnaps
+                .filter((s) => s.status.kind === "ok")
+                .flatMap((s) =>
+                  s.windows
+                    .filter((w) => w.usedPercent != null || w.detail)
+                    .map((w) => (
+                      <option key={`${s.id}::${w.id}`} value={`${s.id}::${w.id}`}>
+                        {`${localizeBackendText(s.name, lang)} · ${localizeBackendText(w.label, lang)}`}
+                      </option>
+                    )),
+                )}
+            </select>
+          </div>
+
+          <label className="check-row compact align-top">
+            <input
+              type="checkbox"
+              checked={cfg.burnSpikeAlert ?? true}
+              onChange={(e) => setCfg({ ...cfg, burnSpikeAlert: e.target.checked })}
+            />
+            <span>
+              {isEn
+                ? "Burn-Spike Guard (alert if >18%/h on 5h or >6%/h on weekly)"
+                : "异常暴烧急刹车（5h>18%/h 或周限>6%/h 时弹窗并点名耗额项目）"}
+            </span>
+          </label>
+
+          <div className="setting-stack">
+            <span>{isEn ? "Harvest Alarm (hrs before reset / min %)" : "临期重置清仓闹钟（提前小时 / 最低剩余%）"}</span>
+            <div className="inline-num-pair">
+              <input
+                type="number"
+                min={0}
+                max={48}
+                value={cfg.harvestAlarmHours ?? 4}
+                onChange={(e) => setCfg({ ...cfg, harvestAlarmHours: Math.max(0, Number(e.target.value) || 0) })}
+              />
+              <span className="inline-unit">h</span>
+              <input
+                type="number"
+                min={5}
+                max={95}
+                value={cfg.harvestAlarmMinRemaining ?? 40}
+                onChange={(e) => setCfg({ ...cfg, harvestAlarmMinRemaining: Math.max(5, Math.min(95, Number(e.target.value) || 40)) })}
+              />
+              <span className="inline-unit">%</span>
+            </div>
+          </div>
+
+          <div className="hotkey-row">
+            <span>{isEn ? "Web Login Browser" : "网页登录默认浏览器"}</span>
+            <select
+              value={cfg.preferredLoginBrowser ?? ""}
+              onChange={(e) =>
+                setCfg({
+                  ...cfg,
+                  preferredLoginBrowser: e.target.value ? e.target.value : null,
+                })
+              }
+            >
+              <option value="">{isEn ? "Ask every time" : "每次询问"}</option>
+              <option value="ego">{isEn ? "ego Browser" : "ego 浏览器"}</option>
+              <option value="turbo">{isEn ? "Turbo Browser" : "Turbo 浏览器"}</option>
+              <option value="chrome">Google Chrome</option>
+              <option value="edge">Microsoft Edge</option>
+              <option value="system">{isEn ? "System Default" : "系统默认浏览器"}</option>
+            </select>
+          </div>
+
           {dockCandidateApps.length > 0 && (
             <div className="app-picker-block">
               <div className="app-picker-head">
@@ -737,6 +862,20 @@ export function Settings({
               ? "Coding Plans, Multi-Account & Rate-Limit Probe"
               : "Coding Plan、同平台多账号并排与 API 限流直测"}
           </div>
+          <div className="token-item">
+            <span>
+              {isEn
+                ? "Vercel Access Token (Optional REST API verification · DPAPI sealed)"
+                : "Vercel Access Token（可选直连校验，也可直接网页登录同步 · DPAPI 加密）"}
+            </span>
+            <input
+              type="password"
+              placeholder={isEn ? "Paste Vercel Personal Access Token" : "可选填入 Vercel Token（在 vercel.com/account/tokens 生成）"}
+              value={cfg.vercelToken ?? ""}
+              onChange={(e) => setCfg({ ...cfg, vercelToken: e.target.value || null })}
+            />
+          </div>
+
           <div className="token-item">
             <span>
               {isEn

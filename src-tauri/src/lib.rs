@@ -197,7 +197,7 @@ fn start_capsule_drag(app: AppHandle) {
 #[tauri::command]
 fn resize_capsule(app: AppHandle, state: State<'_, Arc<AppState>>, width: f64, height: f64) -> String {
     if let Some(w) = app.get_webview_window("capsule") {
-        let cw = width.clamp(10.0, 980.0);
+        let cw = width.clamp(10.0, 1400.0);
         let ch = height.clamp(10.0, 900.0);
         let _ = w.set_size(Size::Logical(LogicalSize::new(cw, ch)));
 
@@ -229,12 +229,12 @@ fn resize_capsule(app: AppHandle, state: State<'_, Arc<AppState>>, width: f64, h
     "none".into()
 }
 
-fn compute_capsule_edge_zone(x: i32, y: i32, pw: i32, ax: i32, ay: i32, aw: i32) -> String {
-    if (x - ax).abs() <= 18 {
+fn compute_capsule_edge_zone(x: i32, y: i32, _pw: i32, ax: i32, ay: i32, _aw: i32) -> String {
+    // Only snap on left/top anchors: right-edge shrinking detaches `x + new_width` from the right border
+    // and causes an infinite expand/collapse loop ("mid-air empty sliver").
+    if (x - ax).abs() <= 8 {
         "left".into()
-    } else if ((ax + aw) - (x + pw)).abs() <= 18 {
-        "right".into()
-    } else if (y - ay).abs() <= 14 {
+    } else if (y - ay).abs() <= 8 {
         "top".into()
     } else {
         "none".into()
@@ -253,6 +253,36 @@ async fn get_ledger_report(
         .await
         .build_ledger_report(&snaps, &subs, model::now_ms());
     Ok(report)
+}
+
+#[tauri::command]
+async fn export_ledger_report(
+    state: State<'_, Arc<AppState>>,
+    format: String,
+) -> Result<String, String> {
+    let snaps = state.snaps.lock().await.clone();
+    let subs = config::load().map(|c| c.subscriptions).unwrap_or_default();
+    let report = state
+        .telemetry
+        .lock()
+        .await
+        .build_ledger_report(&snaps, &subs, model::now_ms());
+    let fmt = format.trim().to_ascii_lowercase();
+    let date = chrono::Local::now().format("%Y-%m-%d");
+    let out_dir = dirs::download_dir().unwrap_or_else(config::app_home_dir);
+    let _ = std::fs::create_dir_all(&out_dir);
+    let (ext, content) = if fmt == "json" {
+        (
+            "json",
+            serde_json::to_string_pretty(&report)
+                .map_err(|e| format!("序列化账单 JSON 失败: {e}"))?,
+        )
+    } else {
+        ("csv", telemetry::ledger_to_csv(&report))
+    };
+    let path = out_dir.join(format!("QuotaTray-Ledger-{date}.{ext}"));
+    config::atomic_write(&path, &content)?;
+    Ok(path.display().to_string())
 }
 
 #[tauri::command]
@@ -363,17 +393,27 @@ async fn install_update(
     updater::download_and_apply_update(&app, &state.ctx.http).await
 }
 
-/// Opens the target platform's login/usage page directly in the user's installed **Turbo Browser**
-/// (`turbo.exe`) off the UI thread — NEVER creates a Tauri `WebviewWindow` automated browser!
+/// Lists local browsers available for interactive web login (ego / Turbo / Chrome / Edge / system default).
 #[tauri::command]
-async fn open_web_login(provider_id: String) -> Result<String, String> {
+async fn list_login_browsers() -> Result<Vec<turbo_browser::LoginBrowserOption>, String> {
+    tauri::async_runtime::spawn_blocking(turbo_browser::list_available_login_browsers)
+        .await
+        .map_err(|e| format!("检测本机浏览器异常: {e}"))
+}
+
+/// Opens the target platform's login/usage page directly in the **user-chosen** browser's
+/// default profile (never auto-launches Turbo or creates an automated WebviewWindow!).
+#[tauri::command]
+async fn open_web_login(provider_id: String, browser_id: String) -> Result<String, String> {
     let Some((_title, target_url)) = providers::web_agents::login_url_for(&provider_id) else {
         return Err(format!("不支持的网页平台: {provider_id}"));
     };
     let url = target_url.to_string();
-    tauri::async_runtime::spawn_blocking(move || turbo_browser::open_url_in_turbo(&url))
-        .await
-        .map_err(|e| format!("启动 Turbo 浏览器异常: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        turbo_browser::open_url_in_browser(&url, &browser_id)
+    })
+    .await
+    .map_err(|e| format!("启动浏览器异常: {e}"))?
 }
 
 /// Zero-window silent sync: reads existing logged-in cookies directly from the user's main
@@ -468,13 +508,36 @@ async fn refresh(app: &AppHandle, state: &Arc<AppState>, force_manual: bool) {
     }
 
     let is_en = cfg.is_en();
-    let fired = state.alerts.lock().await.evaluate_localized(
-        &snaps,
-        cfg.warn_percent,
-        cfg.critical_percent,
+    let top_repo = if cfg.burn_spike_alert
+        && snaps.iter().any(|s| {
+            s.status == ProviderStatus::Ok
+                && s.windows.iter().any(|w| {
+                    w.burn_rate_per_hour
+                        .is_some_and(|r| r >= if w.window_seconds.unwrap_or(0) >= 86_400 { 6.0 } else { 18.0 })
+                })
+        }) {
+        project_analytics::analyze_local_projects(&state.ctx.home)
+            .top_projects
+            .first()
+            .map(|p| p.project_name.clone())
+    } else {
+        None
+    };
+    let alert_opts = alerts::AlertOptions {
+        warn: cfg.warn_percent,
+        critical: cfg.critical_percent,
         is_en,
-        cfg.notify_on_recovery,
-    );
+        notify_recovery: cfg.notify_on_recovery,
+        burn_spike_alert: cfg.burn_spike_alert,
+        harvest_alarm_hours: cfg.harvest_alarm_hours,
+        harvest_alarm_min_remaining: cfg.harvest_alarm_min_remaining,
+        top_project_hint: top_repo,
+    };
+    let fired = state
+        .alerts
+        .lock()
+        .await
+        .evaluate_localized(&snaps, &alert_opts);
     let hook_url = cfg
         .webhook_url
         .as_deref()
@@ -592,13 +655,36 @@ async fn refresh_local(app: &AppHandle, state: &Arc<AppState>) {
         .await
         .record_and_enrich(&mut snaps, model::now_ms());
     let is_en = cfg.is_en();
-    let fired = state.alerts.lock().await.evaluate_localized(
-        &snaps,
-        cfg.warn_percent,
-        cfg.critical_percent,
+    let top_repo = if cfg.burn_spike_alert
+        && snaps.iter().any(|s| {
+            s.status == ProviderStatus::Ok
+                && s.windows.iter().any(|w| {
+                    w.burn_rate_per_hour
+                        .is_some_and(|r| r >= if w.window_seconds.unwrap_or(0) >= 86_400 { 6.0 } else { 18.0 })
+                })
+        }) {
+        project_analytics::analyze_local_projects(&state.ctx.home)
+            .top_projects
+            .first()
+            .map(|p| p.project_name.clone())
+    } else {
+        None
+    };
+    let alert_opts = alerts::AlertOptions {
+        warn: cfg.warn_percent,
+        critical: cfg.critical_percent,
         is_en,
-        cfg.notify_on_recovery,
-    );
+        notify_recovery: cfg.notify_on_recovery,
+        burn_spike_alert: cfg.burn_spike_alert,
+        harvest_alarm_hours: cfg.harvest_alarm_hours,
+        harvest_alarm_min_remaining: cfg.harvest_alarm_min_remaining,
+        top_project_hint: top_repo,
+    };
+    let fired = state
+        .alerts
+        .lock()
+        .await
+        .evaluate_localized(&snaps, &alert_opts);
     let hook_url = cfg
         .webhook_url
         .as_deref()
@@ -1265,6 +1351,7 @@ pub fn run() {
             config_path,
             check_update,
             install_update,
+            list_login_browsers,
             open_web_login,
             sync_turbo_silent,
             open_turbo_extension_dir,
@@ -1273,6 +1360,7 @@ pub fn run() {
             get_mcp_hosts_status,
             register_mcp_host,
             get_ledger_report,
+            export_ledger_report,
             test_webhook,
             set_capsule_click_through,
             get_project_analytics,

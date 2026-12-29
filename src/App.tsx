@@ -431,45 +431,6 @@ export default function App() {
             <path d="M10 2.8 A7.2 7.2 0 1 1 3.7 13.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" fill="none" />
           </svg>
           <span className="brand-title" data-tauri-drag-region>QuotaTray</span>
-          <button
-            type="button"
-            className="mode-pill"
-            onClick={toggleDisplayMode}
-            title={t.modeToggleTip}
-          >
-            {config.displayMode === "remaining" ? t.modeRemaining : t.modeUsed}
-          </button>
-          <button
-            type="button"
-            className="mode-pill"
-            onClick={toggleLanguage}
-            title={t.langToggleTip}
-            aria-label="切换语言 / Switch Language"
-          >
-            {t.langPill}
-          </button>
-          <button
-            type="button"
-            className={`mode-pill apps-pill ${viewMode === "picker" ? "active" : ""}`}
-            onClick={() => setViewMode(viewMode === "picker" ? "list" : "picker")}
-            title={isEn ? "Select which apps to display" : "勾选要在主面板和标签栏显示的应用"}
-            aria-label="选择应用"
-          >
-            {isEn ? "+ Apps" : "+ 应用"}
-          </button>
-          <button
-            type="button"
-            className={`mode-pill apps-pill ${viewMode === "ledger" ? "active" : ""}`}
-            onClick={() => setViewMode(viewMode === "ledger" ? "list" : "ledger")}
-            title={
-              isEn
-                ? "7-day burn ledger, subscription ROI audit & PNG share card"
-                : "查看 24h/7d 消耗复盘曲线、订阅回本体检与一键导出脱敏装备卡"
-            }
-            aria-label="额度复盘与体检"
-          >
-            {isEn ? "ROI" : "复盘"}
-          </button>
           {availableUpdate && (
             <button
               type="button"
@@ -581,6 +542,64 @@ export default function App() {
         </div>
       </header>
 
+      <nav className="sub-toolbar" aria-label={isEn ? "Quick actions" : "快捷功能栏"}>
+        <button
+          type="button"
+          className="mode-pill"
+          onClick={toggleDisplayMode}
+          title={t.modeToggleTip}
+        >
+          {config.displayMode === "remaining" ? t.modeRemaining : t.modeUsed}
+        </button>
+        <button
+          type="button"
+          className="mode-pill"
+          onClick={toggleLanguage}
+          title={t.langToggleTip}
+          aria-label="切换语言 / Switch Language"
+        >
+          {t.langPill}
+        </button>
+        <button
+          type="button"
+          className={`mode-pill apps-pill ${viewMode === "picker" ? "active" : ""}`}
+          onClick={() => setViewMode(viewMode === "picker" ? "list" : "picker")}
+          title={isEn ? "Select which apps to display" : "勾选要在主面板和标签栏显示的应用"}
+          aria-label="选择应用"
+        >
+          {isEn ? "+ Apps" : "+ 应用"}
+        </button>
+        <button
+          type="button"
+          className={`mode-pill apps-pill ${viewMode === "ledger" ? "active" : ""}`}
+          onClick={() => setViewMode(viewMode === "ledger" ? "list" : "ledger")}
+          title={
+            isEn
+              ? "7-day burn ledger, subscription ROI audit & PNG share card"
+              : "查看 24h/7d 消耗复盘曲线、订阅回本体检与一键导出脱敏装备卡"
+          }
+          aria-label="额度复盘与体检"
+        >
+          {isEn ? "ROI" : "复盘"}
+        </button>
+        {(config.capsuleHidden ?? []).length > 0 && (
+          <button
+            type="button"
+            className="mode-pill restore-dock-pill"
+            onClick={() => persistConfig({ ...config, capsuleHidden: [] })}
+            title={
+              isEn
+                ? "Restore all hidden apps back to the floating dock bar"
+                : "把被隐藏的应用全部恢复显示到桌面横条上"
+            }
+          >
+            {isEn
+              ? `Show Dock (${config.capsuleHidden.length})`
+              : `恢复横条 (${config.capsuleHidden.length})`}
+          </button>
+        )}
+      </nav>
+
       {viewMode === "picker" ? (
         <AppPicker
           config={config}
@@ -592,6 +611,7 @@ export default function App() {
               ...config,
               enabledApps: ids,
               disabled: config.disabled.filter((d) => !ids.includes(d)),
+              capsuleHidden: (config.capsuleHidden ?? []).filter((h) => !ids.includes(h)),
             });
           }}
           onOpenSettings={() => setViewMode("settings")}
@@ -646,6 +666,31 @@ export default function App() {
           )}
 
           <main className="cards-scroll">
+            {(() => {
+              const poolStats = visibleCards
+                .filter((s) => s.status.kind === "ok")
+                .map((s) => {
+                  const pctWins = s.windows.filter((w) => w.usedPercent != null);
+                  if (pctWins.length === 0) return null;
+                  const bestRem = Math.max(...pctWins.map((w) => Math.max(0, 100 - (w.usedPercent ?? 100))));
+                  return { id: s.id, name: s.name, rem: bestRem };
+                })
+                .filter((x): x is { id: string; name: string; rem: number } => x != null);
+              if (poolStats.length < 2) return null;
+              const avgRem = Math.round(poolStats.reduce((a, b) => a + b.rem, 0) / poolStats.length);
+              const healthiest = [...poolStats].sort((a, b) => b.rem - a.rem)[0];
+              return (
+                <div className="pool-rollup-strip" aria-label={isEn ? "Multi-account pool summary" : "可用总池汇总"}>
+                  <span className="pool-rollup-label">
+                    {isEn ? `Pool Avg (${poolStats.length})` : `总池均余 (${poolStats.length}家)`}: <strong>{avgRem}%</strong>
+                  </span>
+                  <span className="pool-rollup-best" title={healthiest.name}>
+                    {isEn ? "Best ready:" : "满血推荐:"} <strong>{healthiest.name.split(" ")[0]}</strong> ({Math.round(healthiest.rem)}%)
+                  </span>
+                </div>
+              );
+            })()}
+
             {loading && visibleCards.length === 0 && (
               <div className="empty-state">{t.syncingEmpty}</div>
             )}
@@ -661,6 +706,27 @@ export default function App() {
                 lang={lang}
                 demo={demo}
                 incident={incidents[s.id] ?? null}
+                preferredLoginBrowser={config.preferredLoginBrowser ?? null}
+                onSavePreferredBrowser={(browserId) => {
+                  const next = { ...config, preferredLoginBrowser: browserId };
+                  setConfig(next);
+                  if (!demo) {
+                    invoke("save_config", { cfg: next }).catch(() => {});
+                  }
+                }}
+                pinnedMiniProvider={config.capsuleMiniProvider ?? null}
+                pinnedMiniWindow={config.capsuleMiniWindow ?? null}
+                onPinMiniTarget={(providerId, windowId) => {
+                  const next = {
+                    ...config,
+                    capsuleMiniProvider: providerId,
+                    capsuleMiniWindow: windowId,
+                  };
+                  setConfig(next);
+                  if (!demo) {
+                    invoke("save_config", { cfg: next }).catch(() => {});
+                  }
+                }}
                 onRemove={toggleWhitelistApp}
               />
             ))}

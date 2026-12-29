@@ -7,8 +7,22 @@ use std::path::PathBuf;
 /// Minimum silence window before the exact same alert key can fire at the same level again,
 /// preventing 5-minute notification oscillation when a sub-window timestamp refreshes while weekly is depleted.
 const SAME_LEVEL_COOLDOWN_MS: i64 = 12 * 3600 * 1000;
+/// Cooldown between runaway burn-spike alerts on the same window (30 min).
+const BURN_SPIKE_COOLDOWN_MS: i64 = 30 * 60 * 1000;
 /// Hysteresis margin: usage must drop below `warn - HYSTERESIS_PCT` before re-arming a new cycle.
 const HYSTERESIS_PCT: f64 = 5.0;
+
+#[derive(Debug, Clone)]
+pub struct AlertOptions {
+    pub warn: f64,
+    pub critical: f64,
+    pub is_en: bool,
+    pub notify_recovery: bool,
+    pub burn_spike_alert: bool,
+    pub harvest_alarm_hours: u64,
+    pub harvest_alarm_min_remaining: f64,
+    pub top_project_hint: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Alert {
@@ -80,16 +94,26 @@ impl AlertTracker {
 
     #[cfg(test)]
     pub fn evaluate(&mut self, snaps: &[ProviderSnapshot], warn: f64, critical: f64) -> Vec<Alert> {
-        self.evaluate_at(snaps, warn, critical, false, false, 1_800_000_000_000)
+        self.evaluate_with_opts(
+            snaps,
+            &AlertOptions {
+                warn,
+                critical,
+                is_en: false,
+                notify_recovery: false,
+                burn_spike_alert: false,
+                harvest_alarm_hours: 6,
+                harvest_alarm_min_remaining: 40.0,
+                top_project_hint: None,
+            },
+            1_800_000_000_000,
+        )
     }
 
     pub fn evaluate_localized(
         &mut self,
         snaps: &[ProviderSnapshot],
-        warn: f64,
-        critical: f64,
-        is_en: bool,
-        notify_recovery: bool,
+        opts: &AlertOptions,
     ) -> Vec<Alert> {
         let is_initial_disk_boot = self.persisted_path.is_some() && !self.seeded_boot;
         self.seeded_boot = true;
@@ -122,13 +146,14 @@ impl AlertTracker {
             }
         }
 
-        let fired = self.evaluate_at(snaps, warn, critical, is_en, notify_recovery, now);
+        let fired = self.evaluate_with_opts(snaps, opts, now);
         if !fired.is_empty() {
             self.persist_if_configured();
         }
         fired
     }
 
+    #[cfg(test)]
     pub fn evaluate_at(
         &mut self,
         snaps: &[ProviderSnapshot],
@@ -138,6 +163,32 @@ impl AlertTracker {
         notify_recovery: bool,
         now: i64,
     ) -> Vec<Alert> {
+        self.evaluate_with_opts(
+            snaps,
+            &AlertOptions {
+                warn,
+                critical,
+                is_en,
+                notify_recovery,
+                burn_spike_alert: false,
+                harvest_alarm_hours: 6,
+                harvest_alarm_min_remaining: 40.0,
+                top_project_hint: None,
+            },
+            now,
+        )
+    }
+
+    pub fn evaluate_with_opts(
+        &mut self,
+        snaps: &[ProviderSnapshot],
+        opts: &AlertOptions,
+        now: i64,
+    ) -> Vec<Alert> {
+        let warn = opts.warn;
+        let critical = opts.critical;
+        let is_en = opts.is_en;
+        let notify_recovery = opts.notify_recovery;
         let mut out = vec![];
         let mut dirty = false;
 
@@ -239,51 +290,111 @@ impl AlertTracker {
                 }
             }
 
-            // Use-It-Or-Lose-It Harvest Alert: once per daily/weekly/monthly reset cycle when <6h left and >=40% quota unused.
-            for w in &s.windows {
-                let (Some(pct), Some(resets_at)) = (w.used_percent, w.resets_at) else {
-                    continue;
-                };
-                if w.window_seconds.unwrap_or(0) < 86_400 {
-                    continue;
+            // Runaway Burn-Spike / Agent Loop Guard: alert once per 30m when burn velocity surges abnormally.
+            if opts.burn_spike_alert {
+                for w in &s.windows {
+                    let (Some(pct), Some(rate)) = (w.used_percent, w.burn_rate_per_hour) else {
+                        continue;
+                    };
+                    if pct >= 99.5 {
+                        continue;
+                    }
+                    let is_long = w.window_seconds.unwrap_or(0) >= 86_400;
+                    let threshold = if is_long { 6.0 } else { 18.0 };
+                    if rate >= threshold {
+                        let s_key = format!("spike:{}/{}", s.id, w.id);
+                        let entry = self.entries.entry(s_key).or_default();
+                        if entry.last_fired_ms == 0
+                            || (now - entry.last_fired_ms) >= BURN_SPIKE_COOLDOWN_MS
+                        {
+                            entry.last_fired_ms = now;
+                            entry.level = 1;
+                            dirty = true;
+                            let proj_suffix = opts
+                                .top_project_hint
+                                .as_deref()
+                                .filter(|p| !p.is_empty())
+                                .map(|p| {
+                                    if is_en {
+                                        format!(" · Top active repo: {p}")
+                                    } else {
+                                        format!(" · 当前最耗额项目：{p}")
+                                    }
+                                })
+                                .unwrap_or_default();
+                            if is_en {
+                                out.push(Alert {
+                                    title: format!("Burn Spike Guard: {}", s.name),
+                                    body: format!(
+                                        "{} burning at -{rate:.1}%/h{proj_suffix}",
+                                        w.label
+                                    ),
+                                    push_remote: true,
+                                });
+                            } else {
+                                out.push(Alert {
+                                    title: format!("异常暴烧急刹车：{}", s.name),
+                                    body: format!(
+                                        "{} 当前消耗速率飙至 -{rate:.1}%/h，疑似高频并发或死循环{proj_suffix}",
+                                        w.label
+                                    ),
+                                    push_remote: true,
+                                });
+                            }
+                        }
+                    }
                 }
-                let rem_ms = resets_at - now;
-                if rem_ms > 0 && rem_ms <= 6 * 3_600_000 && pct <= 60.0 {
-                    let cycle_bucket = resets_at / 3_600_000;
-                    let h_key = format!("harvest:{}/{}@{cycle_bucket}", s.id, w.id);
-                    let entry = self.entries.entry(h_key).or_default();
-                    if entry.level == 0 {
-                        entry.level = 1;
-                        entry.last_fired_ms = now;
-                        dirty = true;
-                        let rem_pct = (100.0 - pct).max(0.0);
-                        let hrs = (rem_ms as f64 / 3_600_000.0).max(0.1);
-                        let dur = if hrs >= 1.0 {
-                            if is_en {
-                                format!("{:.1}h", hrs)
+            }
+
+            // Use-It-Or-Lose-It Harvest Alert: configurable hours before reset & minimum unused %.
+            if opts.harvest_alarm_hours > 0 {
+                let max_used = (100.0 - opts.harvest_alarm_min_remaining).clamp(0.0, 95.0);
+                let lead_ms = (opts.harvest_alarm_hours as i64) * 3_600_000;
+                for w in &s.windows {
+                    let (Some(pct), Some(resets_at)) = (w.used_percent, w.resets_at) else {
+                        continue;
+                    };
+                    if w.window_seconds.unwrap_or(0) < 86_400 {
+                        continue;
+                    }
+                    let rem_ms = resets_at - now;
+                    if rem_ms > 0 && rem_ms <= lead_ms && pct <= max_used {
+                        let cycle_bucket = resets_at / 3_600_000;
+                        let h_key = format!("harvest:{}/{}@{cycle_bucket}", s.id, w.id);
+                        let entry = self.entries.entry(h_key).or_default();
+                        if entry.level == 0 {
+                            entry.level = 1;
+                            entry.last_fired_ms = now;
+                            dirty = true;
+                            let rem_pct = (100.0 - pct).max(0.0);
+                            let hrs = (rem_ms as f64 / 3_600_000.0).max(0.1);
+                            let dur = if hrs >= 1.0 {
+                                if is_en {
+                                    format!("{:.1}h", hrs)
+                                } else {
+                                    format!("{:.1} 小时", hrs)
+                                }
                             } else {
-                                format!("{:.1} 小时", hrs)
-                            }
-                        } else {
-                            let mins = (rem_ms / 60_000).max(1);
+                                let mins = (rem_ms / 60_000).max(1);
+                                if is_en {
+                                    format!("{mins}m")
+                                } else {
+                                    format!("{mins} 分钟")
+                                }
+                            };
                             if is_en {
-                                format!("{mins}m")
+                                out.push(Alert {
+                                    title: format!("Unused Quota Resetting Soon: {}", s.name),
+                                    body: format!("{} resets in {dur} with {rem_pct:.0}% still unused", w.label),
+                                    push_remote: true,
+                                });
                             } else {
-                                format!("{mins} 分钟")
+                                out.push(Alert {
+                                    title: format!("临期富余额度清仓提醒：{}", s.name),
+                                    body: format!("{} 将在 {dur}后重置，仍余 {rem_pct:.0}% 额度可用", w.label),
+                                    push_remote: true,
+                                });
                             }
-                        };
-                        if is_en {
-                            out.push(Alert {
-                                title: format!("Unused Quota Resetting Soon: {}", s.name),
-                                body: format!("{} resets in {dur} with {rem_pct:.0}% still unused", w.label),
-                                push_remote: false,
-                            });
-                        } else {
-                            out.push(Alert {
-                                title: format!("临期富余额度提醒：{}", s.name),
-                                body: format!("{} 将在 {dur}后重置，仍余 {rem_pct:.0}% 额度可用", w.label),
-                                push_remote: false,
-                            });
                         }
                     }
                 }
@@ -368,5 +479,50 @@ mod tests {
         assert_eq!(a2.len(), 1);
         assert!(a2[0].title.contains("限流已解除"));
         assert!(a2[0].push_remote);
+    }
+
+    #[test]
+    fn burn_spike_guard_and_configurable_harvest_alarm_fire_once() {
+        let mut t = AlertTracker::default();
+        let mut w5h = QuotaWindow::percent("five_hour", "5 小时窗口", 40.0);
+        w5h.window_seconds = Some(18_000);
+        w5h.burn_rate_per_hour = Some(24.5);
+
+        let mut w_week = QuotaWindow::percent("weekly", "每周限额", 35.0);
+        w_week.window_seconds = Some(7 * 86_400);
+        let now = 1_800_000_000_000;
+        w_week.resets_at = Some(now + 2 * 3_600_000);
+
+        let s = ProviderSnapshot {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            category: "cli".into(),
+            plan: None,
+            source: String::new(),
+            status: ProviderStatus::Ok,
+            windows: vec![w5h, w_week],
+            fetched_at: now,
+            stale: false,
+            stale_reason: None,
+        };
+        let opts = AlertOptions {
+            warn: 80.0,
+            critical: 95.0,
+            is_en: false,
+            notify_recovery: true,
+            burn_spike_alert: true,
+            harvest_alarm_hours: 4,
+            harvest_alarm_min_remaining: 40.0,
+            top_project_hint: Some("quotatray".into()),
+        };
+
+        let first = t.evaluate_with_opts(std::slice::from_ref(&s), &opts, now);
+        assert_eq!(first.len(), 2);
+        assert!(first.iter().any(|a| a.title.contains("异常暴烧急刹车") && a.body.contains("quotatray")));
+        assert!(first.iter().any(|a| a.title.contains("临期富余额度清仓提醒") && a.push_remote));
+
+        // Repeated poll within 30 min cooldown must NOT spam again
+        let second = t.evaluate_with_opts(&[s], &opts, now + 60_000);
+        assert!(second.is_empty());
     }
 }

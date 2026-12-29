@@ -21,6 +21,7 @@ export const APP_CATALOG: CatalogItem[] = [
   { id: "muse-web", zh: "Meta Muse (muse.ai)", en: "Meta Muse (muse.ai)", group: "cycle", isWebLogin: true },
   { id: "aliyun-coding", zh: "阿里云百炼 Coding Plan", en: "Alibaba Bailian Coding Plan", group: "cycle", isWebLogin: true },
   { id: "volcengine-coding", zh: "火山方舟 Coding Plan", en: "Volcengine Ark Coding Plan", group: "cycle", isWebLogin: true },
+  { id: "vercel-web", zh: "Vercel (用量 & AI 套餐)", en: "Vercel (Usage & AI)", group: "cycle", isWebLogin: true },
   { id: "glm-coding", zh: "智谱 GLM Coding Plan", en: "Zhipu GLM Coding Plan", group: "cycle" },
   { id: "minimax-coding", zh: "MiniMax Coding Plan", en: "MiniMax Coding Plan", group: "cycle" },
   { id: "claude", zh: "Claude Code", en: "Claude Code", group: "cycle" },

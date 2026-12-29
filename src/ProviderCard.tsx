@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { DisplayMode, ProviderSnapshot, QuotaWindow, UpstreamIncident } from "./types";
+import type {
+  DisplayMode,
+  LoginBrowserOption,
+  ProviderSnapshot,
+  QuotaWindow,
+  UpstreamIncident,
+} from "./types";
 import { computeElapsedPercent, formatDuration, level, projectPace } from "./pace";
 import { BrandIcon } from "./BrandIcon";
 import { I18N, localizeBackendText, type ResolvedLang } from "./i18n";
@@ -12,6 +18,7 @@ const WEB_LOGIN_IDS = new Set([
   "muse-web",
   "aliyun-coding",
   "volcengine-coding",
+  "vercel-web",
 ]);
 
 function formatPct(val: number): string {
@@ -71,6 +78,8 @@ function WindowRow({
   critical,
   displayMode,
   lang,
+  isPinnedToMini = false,
+  onPinToMini,
 }: {
   w: QuotaWindow;
   now: number;
@@ -78,6 +87,8 @@ function WindowRow({
   critical: number;
   displayMode: DisplayMode;
   lang: ResolvedLang;
+  isPinnedToMini?: boolean;
+  onPinToMini?: () => void;
 }) {
   const t = I18N[lang];
   const lv = level(w.usedPercent, warn, critical);
@@ -151,6 +162,21 @@ function WindowRow({
           ) : (
             <span className="q-credits-pill">{localizedDetail ?? "—"}</span>
           )}
+          {onPinToMini && (
+            <button
+              type="button"
+              className={`q-pin-mini-btn ${isPinnedToMini ? "pinned" : ""}`}
+              onClick={onPinToMini}
+              title={
+                isPinnedToMini
+                  ? (lang === "en" ? "Pinned to minimized pill (click to reset to auto)" : "已钉选至缩小后胶囊（再次点击恢复自动）")
+                  : (lang === "en" ? "Show this plan/window when capsule is shrunk" : "缩小胶囊后固定显示此套餐/窗口")
+              }
+              aria-label={lang === "en" ? `Pin ${localizedLabel} to minimized capsule` : `钉选 ${localizedLabel} 到缩小后胶囊`}
+            >
+              📌
+            </button>
+          )}
         </div>
       </div>
 
@@ -195,6 +221,11 @@ export function ProviderCard({
   lang = "zh",
   demo = false,
   incident,
+  preferredLoginBrowser = null,
+  onSavePreferredBrowser,
+  pinnedMiniProvider = null,
+  pinnedMiniWindow = null,
+  onPinMiniTarget,
   onRemove,
 }: {
   snap: ProviderSnapshot;
@@ -205,12 +236,21 @@ export function ProviderCard({
   lang?: ResolvedLang;
   demo?: boolean;
   incident?: UpstreamIncident | null;
+  preferredLoginBrowser?: string | null;
+  onSavePreferredBrowser?: (browserId: string | null) => void;
+  pinnedMiniProvider?: string | null;
+  pinnedMiniWindow?: string | null;
+  onPinMiniTarget?: (providerId: string | null, windowId: string | null) => void;
   onRemove?: (id: string) => void;
 }) {
   const t = I18N[lang];
   const isEn = lang === "en";
   const [syncingSilent, setSyncingSilent] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [browserOptions, setBrowserOptions] = useState<LoginBrowserOption[]>([]);
+  const [rememberChoice, setRememberChoice] = useState(false);
+  const [loadingBrowsers, setLoadingBrowsers] = useState(false);
   const displayName = localizeBackendText(snap.name, lang);
   const displayPlan = snap.plan ? localizeBackendText(snap.plan, lang) : null;
   const isWebProvider = WEB_LOGIN_IDS.has(snap.id);
@@ -235,9 +275,61 @@ export function ProviderCard({
     }
   };
 
-  const openWebLogin = () => {
-    if (!demo) {
-      invoke("open_web_login", { providerId: snap.id }).catch(() => {});
+  const launchInBrowser = async (browserId: string, saveAsDefault: boolean) => {
+    setPickerOpen(false);
+    setSyncNotice(null);
+    if (saveAsDefault) {
+      onSavePreferredBrowser?.(browserId);
+    }
+    if (demo) return;
+    try {
+      await invoke("open_web_login", { providerId: snap.id, browserId });
+    } catch (e) {
+      setSyncNotice(String(e));
+    }
+  };
+
+  const openWebLogin = async () => {
+    if (demo) return;
+    setSyncNotice(null);
+    if (preferredLoginBrowser) {
+      await launchInBrowser(preferredLoginBrowser, false);
+      return;
+    }
+    setRememberChoice(false);
+    setPickerOpen(true);
+    setLoadingBrowsers(true);
+    try {
+      const list = await invoke<LoginBrowserOption[]>("list_login_browsers");
+      setBrowserOptions(
+        list.length > 0
+          ? list
+          : [{ id: "system", label: isEn ? "System Default Browser" : "系统默认浏览器", exePath: null }],
+      );
+    } catch {
+      setBrowserOptions([
+        { id: "system", label: isEn ? "System Default Browser" : "系统默认浏览器", exePath: null },
+      ]);
+    } finally {
+      setLoadingBrowsers(false);
+    }
+  };
+
+  const formatBrowserLabel = (opt: LoginBrowserOption) => {
+    if (!isEn) return opt.label;
+    switch (opt.id) {
+      case "ego":
+        return "ego Browser";
+      case "turbo":
+        return "Turbo Browser";
+      case "chrome":
+        return "Google Chrome";
+      case "edge":
+        return "Microsoft Edge";
+      case "system":
+        return "System Default Browser";
+      default:
+        return opt.label;
     }
   };
 
@@ -357,18 +449,91 @@ export function ProviderCard({
       )}
 
       <div className="q-windows">
-        {snap.windows.map((w) => (
-          <WindowRow
-            key={w.id}
-            w={w}
-            now={now}
-            warn={warn}
-            critical={critical}
-            displayMode={displayMode}
-            lang={lang}
-          />
-        ))}
+        {snap.windows.map((w) => {
+          const isPinned =
+            pinnedMiniProvider === snap.id && pinnedMiniWindow === w.id;
+          return (
+            <WindowRow
+              key={w.id}
+              w={w}
+              now={now}
+              warn={warn}
+              critical={critical}
+              displayMode={displayMode}
+              lang={lang}
+              isPinnedToMini={isPinned}
+              onPinToMini={
+                onPinMiniTarget
+                  ? () =>
+                      isPinned
+                        ? onPinMiniTarget(null, null)
+                        : onPinMiniTarget(snap.id, w.id)
+                  : undefined
+              }
+            />
+          );
+        })}
       </div>
+
+      {pickerOpen && (
+        <div
+          className="browser-picker-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? "Choose browser to sign in" : "选择用于登录的浏览器"}
+          onClick={() => setPickerOpen(false)}
+        >
+          <div className="browser-picker-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="browser-picker-head">
+              <strong>{isEn ? "Open with which browser?" : "选择打开登录页的浏览器"}</strong>
+              <button
+                type="button"
+                className="browser-picker-close"
+                onClick={() => setPickerOpen(false)}
+                aria-label={isEn ? "Close" : "关闭"}
+              >
+                ×
+              </button>
+            </div>
+            <div className="browser-picker-sub">
+              {isEn
+                ? "Opens directly in your browser's default profile so existing logins are preserved."
+                : "直接使用所选浏览器主窗口与默认登录态打开，不会新建隔离窗口或注入扩展。"}
+            </div>
+            <div className="browser-picker-list">
+              {loadingBrowsers ? (
+                <div className="browser-picker-loading">
+                  {isEn ? "Detecting installed browsers…" : "正在检测本机已安装浏览器…"}
+                </div>
+              ) : (
+                browserOptions.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`browser-picker-item ${opt.id === "ego" ? "is-ego" : ""}`}
+                    onClick={() => launchInBrowser(opt.id, rememberChoice)}
+                  >
+                    <span className="browser-picker-name">{formatBrowserLabel(opt)}</span>
+                    <span className="browser-picker-arrow">↗</span>
+                  </button>
+                ))
+              )}
+            </div>
+            <label className="browser-picker-remember">
+              <input
+                type="checkbox"
+                checked={rememberChoice}
+                onChange={(e) => setRememberChoice(e.target.checked)}
+              />
+              <span>
+                {isEn
+                  ? "Remember my choice (changeable in Settings)"
+                  : "记住我的选择（可在「设置」里随时改回每次询问）"}
+              </span>
+            </label>
+          </div>
+        </div>
+      )}
     </article>
   );
 }

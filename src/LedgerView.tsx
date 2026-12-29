@@ -348,6 +348,21 @@ export function LedgerView({
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
 
+  const handleExport = async (format: "csv" | "json") => {
+    if (demo) {
+      setShareMsg(isEn ? `✓ Demo export (${format.toUpperCase()}) ready` : `✓ 演示模式导出 (${format.toUpperCase()}) 就绪`);
+      return;
+    }
+    try {
+      const savedPath = await invoke<string>("export_ledger_report", { format });
+      setShareMsg(
+        isEn ? `✓ Exported ${format.toUpperCase()}: ${savedPath}` : `✓ 已导出 ${format.toUpperCase()} 至：${savedPath}`,
+      );
+    } catch (e) {
+      setShareMsg(String(e));
+    }
+  };
+
   const subs = useMemo(() => config.subscriptions ?? [], [config.subscriptions]);
 
   useEffect(() => {
@@ -648,6 +663,12 @@ export function LedgerView({
       </div>
 
       <footer className="drawer-foot">
+        <button type="button" className="btn-secondary compact-btn" onClick={() => handleExport("csv")}>
+          {isEn ? "Export CSV" : "导出 CSV"}
+        </button>
+        <button type="button" className="btn-secondary compact-btn" onClick={() => handleExport("json")}>
+          {isEn ? "Export JSON" : "导出 JSON"}
+        </button>
         <button type="button" className="btn-primary" onClick={onBack}>
           {isEn ? "Back to Quotas" : "返回额度列表"}
         </button>

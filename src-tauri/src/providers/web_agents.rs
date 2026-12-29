@@ -79,6 +79,10 @@ pub fn login_url_for(provider_id: &str) -> Option<(&'static str, &'static str)> 
             "火山方舟 Coding/Agent Plan 订阅页",
             "https://console.volcengine.com/ark/region:cn-beijing/subscription/coding-plan",
         )),
+        "vercel-web" => Some((
+            "Vercel 综合用量 & AI 套餐",
+            "https://vercel.com/~/usage",
+        )),
         _ => None,
     }
 }
@@ -99,6 +103,189 @@ fn format_expired_age(age_ms: i64) -> String {
     } else {
         format!("{hrs} 小时前")
     }
+}
+
+pub async fn fetch_vercel_web(ctx: &Ctx, token: Option<&str>) -> Result<Fetched, FetchError> {
+    if let WebCacheLookup::Fresh(f) = lookup_cached_web_provider("vercel-web", now_ms()) {
+        return Ok(f);
+    }
+
+    if let Some(tok) = token.map(str::trim).filter(|t| !t.is_empty()) {
+        let resp = ctx
+            .http
+            .get("https://api.vercel.com/v2/user")
+            .bearer_auth(tok)
+            .send()
+            .await;
+        if let Ok(r) = resp
+            && r.status().is_success()
+            && let Ok(val) = r.json::<Value>().await
+        {
+            let user = val.get("user").unwrap_or(&val);
+            let username = user
+                .get("username")
+                .and_then(Value::as_str)
+                .unwrap_or("Vercel");
+            let billing_plan = user
+                .pointer("/billing/plan")
+                .and_then(Value::as_str)
+                .unwrap_or("Pro / Hobby");
+            let mut w = QuotaWindow::balance(
+                "vercel-plan",
+                "当前套餐",
+                format!("{billing_plan} · {username}"),
+            );
+            w.window_seconds = Some(30 * 86_400);
+            return Ok(Fetched {
+                plan: Some(billing_plan.to_string()),
+                source: "Vercel 官方 API Token 直连".into(),
+                windows: vec![w],
+            });
+        }
+    }
+
+    match lookup_cached_web_provider("vercel-web", now_ms()) {
+        WebCacheLookup::Fresh(f) => Ok(f),
+        WebCacheLookup::Expired { age_ms, .. } => Err(FetchError::Failed(format!(
+            "Vercel 网页登录缓存已过期（{}），请点「静默读取 / 打开网页 ↗」刷新，或在设置填 Vercel Token",
+            format_expired_age(age_ms)
+        ))),
+        WebCacheLookup::Missing => Err(FetchError::NotConfigured(
+            "点击「静默读取现有登录」或「打开网页 ↗」登录 vercel.com/~/usage，也可在设置中填入 Vercel Token".into(),
+        )),
+    }
+}
+
+pub fn parse_vercel_payload(body: &Value, now: i64) -> Option<StoredWebQuota> {
+    let dom = body.get("domText").and_then(Value::as_str).unwrap_or("");
+    if dom.trim().is_empty() {
+        return parse_generic_web_windows(body, "Vercel", "Vercel (浏览器现有凭证同步)", now);
+    }
+
+    let lower = dom.to_ascii_lowercase();
+    if lower.contains("log in to vercel") && !lower.contains("usage") {
+        return None;
+    }
+
+    let plan = if lower.contains("enterprise") {
+        "Enterprise"
+    } else if lower.contains("pro trial") || lower.contains("pro plan") || lower.contains("\npro\n") {
+        "Pro"
+    } else if lower.contains("hobby") {
+        "Hobby"
+    } else {
+        "Vercel"
+    };
+
+    let mut windows: Vec<QuotaWindow> = Vec::new();
+    let lines: Vec<&str> = dom
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    // Extract `$used / $limit` included credits (e.g. "$4.20 / $20.00" for Pro / AI Gateway / v0)
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(slash) = line.find('/') {
+            let left = line[..slash].trim();
+            let right = line[slash + 1..].trim();
+            if let (Some(l_idx), Some(r_idx)) = (left.find('$'), right.find('$')) {
+                let used_str: String = left[l_idx + 1..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+                let lim_str: String = right[r_idx + 1..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+                if let (Ok(u), Ok(lim)) = (used_str.parse::<f64>(), lim_str.parse::<f64>())
+                    && lim > 0.0
+                    && u >= 0.0
+                {
+                    let pct = ((u / lim) * 100.0).clamp(0.0, 100.0);
+                    let prev_lbl = i
+                        .checked_sub(1)
+                        .and_then(|k| lines.get(k))
+                        .copied()
+                        .unwrap_or("Included Credits");
+                    let label = if prev_lbl.to_ascii_lowercase().contains("ai") {
+                        "AI Gateway / 信用额度"
+                    } else if prev_lbl.to_ascii_lowercase().contains("v0") {
+                        "v0 额度"
+                    } else {
+                        "套餐信用额度"
+                    };
+                    if !windows.iter().any(|w| w.label == label) {
+                        let mut w = QuotaWindow::percent(
+                            &format!("vercel-credit-{}", windows.len()),
+                            label,
+                            pct,
+                        );
+                        w.window_seconds = Some(30 * 86_400);
+                        w.detail = Some(format!("${u:.2} / ${lim:.0}"));
+                        windows.push(w);
+                    }
+                }
+            }
+        }
+    }
+
+    // Extract named Vercel usage metrics with `%` (Fast Data Transfer, Edge Requests, Function Invocations, etc.)
+    let metric_specs: &[(&str, &str)] = &[
+        ("fast data transfer", "带宽流量 (Fast Data)"),
+        ("edge requests", "边缘请求 (Edge Req)"),
+        ("function invocations", "函数调用 (Functions)"),
+        ("fluid active cpu", "Fluid Active CPU"),
+        ("ai gateway", "AI Gateway 用量"),
+        ("v0", "v0 套餐用量"),
+        ("build", "构建时长 (Build)"),
+    ];
+    for (i, line) in lines.iter().enumerate() {
+        let ll = line.to_ascii_lowercase();
+        for &(needle, cn_label) in metric_specs {
+            if !ll.contains(needle) || windows.iter().any(|w| w.label == cn_label) {
+                continue;
+            }
+            let scan_end = (i + 4).min(lines.len());
+            for cand in &lines[i..scan_end] {
+                if let Some(pct_pos) = cand.find('%') {
+                    let prefix = cand[..pct_pos].trim();
+                    let num_str: String = prefix
+                        .chars()
+                        .rev()
+                        .take_while(|c| c.is_ascii_digit() || *c == '.')
+                        .collect::<String>()
+                        .chars()
+                        .rev()
+                        .collect();
+                    if let Ok(pct) = num_str.parse::<f64>()
+                        && (0.0..=100.0).contains(&pct)
+                    {
+                        let mut w = QuotaWindow::percent(
+                            &format!("vercel-metric-{}", windows.len()),
+                            cn_label,
+                            pct,
+                        );
+                        w.window_seconds = Some(30 * 86_400);
+                        windows.push(w);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if windows.is_empty() {
+        return None;
+    }
+
+    windows.truncate(4);
+    Some(StoredWebQuota {
+        plan: Some(plan.to_string()),
+        source: "Vercel (浏览器现有登录静默同步)".into(),
+        saved_at_ms: now,
+        windows,
+    })
 }
 
 pub async fn fetch_chatgpt_web(ctx: &Ctx) -> Result<Fetched, FetchError> {
@@ -254,6 +441,8 @@ pub fn parse_incoming_web_payload(
             || u.contains("passport.aliyun.com")
             || u.contains("login.aliyun.com")
             || u.contains("signin.volcengine.com")
+            || u.contains("vercel.com/login")
+            || u.contains("vercel.com/signup")
             || u.contains("/auth/login")
             || u.contains("/login?")
         {
@@ -266,6 +455,7 @@ pub fn parse_incoming_web_payload(
         "claude-web" => parse_claude_web_payload(body, now),
         "grok-web" => parse_grok_payload(body, now),
         "muse-web" => parse_muse_payload(body, now),
+        "vercel-web" => parse_vercel_payload(body, now),
         "aliyun-coding" => {
             if let Some(xhr_arr) = body.get("xhrPayloads").and_then(Value::as_array) {
                 for xhr in xhr_arr {
@@ -1071,5 +1261,33 @@ mod tests {
             format_web_cache_source("火山方舟", 9 * 86_400_000 + 5000),
             "火山方舟 · 缓存于 9天前"
         );
+    }
+
+    #[test]
+    fn parses_vercel_usage_credits_and_metrics_and_rejects_login_redirect() {
+        let now = 1_798_200_000_000;
+        assert!(
+            parse_incoming_web_payload(
+                "vercel-web",
+                &json!({ "url": "https://vercel.com/login?next=%2F~%2Fusage", "domText": "Log in to Vercel" }),
+                now,
+            )
+            .is_none()
+        );
+        let parsed = parse_incoming_web_payload(
+            "vercel-web",
+            &json!({
+                "url": "https://vercel.com/~/usage",
+                "domText": "Pro Plan\nIncluded Credits\n$4.20 / $20.00\nFast Data Transfer\n38%\nAI Gateway\n12%"
+            }),
+            now,
+        )
+        .unwrap();
+        assert_eq!(parsed.plan.as_deref(), Some("Pro"));
+        assert_eq!(parsed.windows.len(), 3);
+        assert!((parsed.windows[0].used_percent.unwrap() - 21.0).abs() < 0.1);
+        assert_eq!(parsed.windows[0].detail.as_deref(), Some("$4.20 / $20"));
+        assert_eq!(parsed.windows[1].used_percent, Some(38.0));
+        assert_eq!(parsed.windows[2].used_percent, Some(12.0));
     }
 }

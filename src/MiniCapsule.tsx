@@ -198,6 +198,7 @@ export function MiniCapsule({
 }) {
   const [hovered, setHovered] = useState(false);
   const [controlsHovered, setControlsHovered] = useState(false);
+  const [miniPickerOpen, setMiniPickerOpen] = useState(false);
   const [edgeZone, setEdgeZone] = useState<"left" | "right" | "top" | "none">("none");
   const stripRef = useRef<HTMLDivElement | null>(null);
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -242,8 +243,8 @@ export function MiniCapsule({
   const isRingMode = config.capsuleStyle === "rings";
   const isMinimized = Boolean(config.capsuleMinimized);
   const isSmartFocus = Boolean(config.capsuleSmartFocus);
-  const isEdgeSnap = config.capsuleEdgeSnap ?? true;
-  const isEdgeCollapsed = isEdgeSnap && edgeZone !== "none" && !hovered;
+  const isEdgeSnap = Boolean(config.capsuleEdgeSnap);
+  const isEdgeCollapsed = isEdgeSnap && (edgeZone === "left" || edgeZone === "top") && !hovered && !miniPickerOpen;
 
   useEffect(() => {
     const tauriGlobal = (window as unknown as { __TAURI_INTERNALS__?: { transformCallback?: unknown } }).__TAURI_INTERNALS__;
@@ -277,9 +278,84 @@ export function MiniCapsule({
     };
   }, [slots, isSmartFocus, hovered]);
 
+  const miniChoices = useMemo(() => {
+    const out: Array<{ providerId: string; windowId: string | null; label: string; rawName: string }> = [];
+    for (const s of snaps) {
+      if (s.status.kind !== "ok") continue;
+      const pname = localizeBackendText(s.name, lang);
+      if (s.windows.length === 0) continue;
+      for (const w of s.windows) {
+        if (w.usedPercent == null && !w.detail) continue;
+        out.push({
+          providerId: s.id,
+          windowId: w.id,
+          label: `${pname} · ${localizeBackendText(w.label, lang)}`,
+          rawName: s.name,
+        });
+      }
+    }
+    return out;
+  }, [snaps, lang]);
+
   const miniSummary = useMemo(() => {
+    const pinnedPid = config.capsuleMiniProvider ?? null;
+    const pinnedWid = config.capsuleMiniWindow ?? null;
+    if (pinnedPid) {
+      const targetSnap = snaps.find((s) => s.id === pinnedPid);
+      if (targetSnap && targetSnap.status.kind === "ok") {
+        const win =
+          (pinnedWid ? targetSnap.windows.find((w) => w.id === pinnedWid) : null) ??
+          null;
+        const pname = localizeBackendText(targetSnap.name, lang);
+        if (win && win.usedPercent != null) {
+          const lv = level(win.usedPercent, config.warnPercent, config.criticalPercent);
+          const shown =
+            config.displayMode === "remaining"
+              ? Math.max(0, Math.round(100 - win.usedPercent))
+              : Math.min(100, Math.round(win.usedPercent));
+          const isThrottled = win.usedPercent >= 99.5 || (win.detail ?? "").includes("限流");
+          const badgeText =
+            isThrottled && config.displayMode === "remaining"
+              ? (lang === "en" ? "0%!" : "限流")
+              : `${shown}%`;
+          return {
+            providerId: targetSnap.id,
+            rawName: targetSnap.name,
+            title: `${pname} · ${localizeBackendText(win.label, lang)}`,
+            badgeText,
+            lv,
+          };
+        }
+        if (win?.detail) {
+          return {
+            providerId: targetSnap.id,
+            rawName: targetSnap.name,
+            title: `${pname} · ${localizeBackendText(win.label, lang)}`,
+            badgeText: compactCreditsBadge(win.detail, I18N[lang].dockOnlineShort),
+            lv: "none" as const,
+          };
+        }
+        const slotMatch = slots.find((s) => s.id === pinnedPid);
+        if (slotMatch) {
+          return {
+            providerId: slotMatch.id,
+            rawName: slotMatch.rawName,
+            title: slotMatch.name,
+            badgeText: slotMatch.badgeText,
+            lv: slotMatch.lv,
+          };
+        }
+      }
+    }
+
     if (slots.length === 0) {
-      return { badgeText: "QT", lv: "muted" as const };
+      return {
+        providerId: null as string | null,
+        rawName: "QT",
+        title: t.dockRestoreTip,
+        badgeText: "QT",
+        lv: "muted" as const,
+      };
     }
     const rank: Record<DockSlot["lv"], number> = {
       critical: 4,
@@ -294,8 +370,27 @@ export function MiniCapsule({
         best = s;
       }
     }
-    return { badgeText: best.badgeText, lv: best.lv };
-  }, [slots]);
+    return {
+      providerId: best.id,
+      rawName: best.rawName,
+      title: best.name,
+      badgeText: best.badgeText,
+      lv: best.lv,
+    };
+  }, [slots, snaps, config.capsuleMiniProvider, config.capsuleMiniWindow, config.displayMode, config.warnPercent, config.criticalPercent, lang, t.dockRestoreTip]);
+
+  const setMiniPinned = (providerId: string | null, windowId: string | null) => {
+    const next: Config = {
+      ...config,
+      capsuleMiniProvider: providerId,
+      capsuleMiniWindow: windowId,
+    };
+    setMiniPickerOpen(false);
+    onUpdateConfig?.(next);
+    if (inTauri) {
+      invoke("save_config", { cfg: next }).catch(() => {});
+    }
+  };
 
   const syncWindowToIntrinsicBounds = (force = false) => {
     if (!inTauri || !stripRef.current) return;
@@ -321,7 +416,7 @@ export function MiniCapsule({
     syncWindowToIntrinsicBounds(true);
     const raf = requestAnimationFrame(() => syncWindowToIntrinsicBounds(false));
     return () => cancelAnimationFrame(raf);
-  }, [inTauri, isVertical, isRingMode, isMinimized, isSmartFocus, isEdgeCollapsed, visibleSlots.length, foldedCount, lang, config.displayMode]);
+  }, [inTauri, isVertical, isRingMode, isMinimized, miniPickerOpen, isSmartFocus, isEdgeCollapsed, visibleSlots.length, foldedCount, lang, config.displayMode, config.capsuleMiniProvider, config.capsuleMiniWindow]);
 
   useEffect(() => {
     if (!inTauri || !stripRef.current || typeof ResizeObserver === "undefined") return;
@@ -357,8 +452,8 @@ export function MiniCapsule({
   const handleStripPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!inTauri || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
-    // Never capture pointers over `.dock-controls` (Eye, Flip Horizontal/Vertical, Expand) so native button `onClick` ALWAYS fires!
-    if (target?.closest(".dock-controls")) {
+    // Never capture pointers over `.dock-controls` or `.mini-pin-menu` so native button `onClick` ALWAYS fires!
+    if (target?.closest(".dock-controls, .mini-pin-menu")) {
       return;
     }
     const slotBtn = target?.closest("button.dock-slot, button.dock-mini-pill") as HTMLButtonElement | null;
@@ -444,6 +539,7 @@ export function MiniCapsule({
   const flipOrientation = () => {
     const nextOrientation: CapsuleOrientation = isVertical ? "horizontal" : "vertical";
     const next = { ...config, capsuleOrientation: nextOrientation };
+    setMiniPickerOpen(false);
     setHovered(false);
     setControlsHovered(false);
     onUpdateConfig?.(next);
@@ -479,6 +575,7 @@ export function MiniCapsule({
 
   const toggleCapsuleMinimize = () => {
     const next: Config = { ...config, capsuleMinimized: !isMinimized };
+    setMiniPickerOpen(false);
     setHovered(false);
     setControlsHovered(false);
     onUpdateConfig?.(next);
@@ -496,7 +593,13 @@ export function MiniCapsule({
     }
   };
 
-  const ghostDimmed = config.capsuleGhost && hovered && !controlsHovered && edgeZone === "none";
+  const ghostDimmed =
+    config.capsuleGhost &&
+    hovered &&
+    !controlsHovered &&
+    !isMinimized &&
+    !miniPickerOpen &&
+    edgeZone === "none";
 
   if (isEdgeCollapsed) {
     return (
@@ -515,7 +618,7 @@ export function MiniCapsule({
     return (
       <div
         ref={stripRef}
-        className={`dock-strip minimized ${ghostDimmed ? "ghosted" : ""}`}
+        className={`dock-strip minimized ${miniPickerOpen ? "picker-open" : ""} ${ghostDimmed ? "ghosted" : ""}`}
         onPointerDown={handleStripPointerDown}
         onPointerMove={handleStripPointerMove}
         onPointerUp={handleStripPointerUp}
@@ -531,26 +634,77 @@ export function MiniCapsule({
         <button
           type="button"
           className="dock-mini-pill"
-          onClick={toggleCapsuleMinimize}
+          onClick={() => {
+            if (miniPickerOpen) {
+              setMiniPickerOpen(false);
+              return;
+            }
+            toggleCapsuleMinimize();
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
-            openPopover();
+            e.stopPropagation();
+            setMiniPickerOpen((v) => !v);
           }}
-          title={t.dockRestoreTip}
+          title={`${miniSummary.title}\n${lang === "en" ? "Click to expand · Right-click to pick plan" : "左键展开 · 右键选择缩小后显示的套餐/窗口"}`}
           aria-label={t.dockRestoreAria}
         >
-          <svg width="15" height="15" viewBox="0 0 20 20" className="brand-ring" aria-hidden="true">
-            <circle cx="10" cy="10" r="7.2" stroke="currentColor" strokeOpacity="0.26" strokeWidth="2.4" fill="none" />
-            <path
-              d="M10 2.8 A7.2 7.2 0 1 1 3.7 13.5"
-              stroke="currentColor"
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              fill="none"
-            />
-          </svg>
+          {miniSummary.providerId ? (
+            <BrandIcon id={miniSummary.providerId} name={miniSummary.rawName} size={15} />
+          ) : (
+            <svg width="15" height="15" viewBox="0 0 20 20" className="brand-ring" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.2" stroke="currentColor" strokeOpacity="0.26" strokeWidth="2.4" fill="none" />
+              <path
+                d="M10 2.8 A7.2 7.2 0 1 1 3.7 13.5"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                fill="none"
+              />
+            </svg>
+          )}
           <span className={`dock-pct ${miniSummary.lv}`}>{miniSummary.badgeText}</span>
         </button>
+
+        {miniPickerOpen && (
+          <div className="mini-pin-menu" role="menu" aria-label={lang === "en" ? "Select minimized plan" : "选择缩小后显示的套餐"}>
+            <button
+              type="button"
+              className={`mini-pin-opt ${!config.capsuleMiniProvider ? "active" : ""}`}
+              onClick={() => setMiniPinned(null, null)}
+            >
+              <span>{lang === "en" ? "Auto (Most Urgent)" : "自动最紧急"}</span>
+              {!config.capsuleMiniProvider && <span>✓</span>}
+            </button>
+            {miniChoices.map((c) => {
+              const active =
+                config.capsuleMiniProvider === c.providerId &&
+                config.capsuleMiniWindow === c.windowId;
+              return (
+                <button
+                  key={`${c.providerId}:${c.windowId ?? ""}`}
+                  type="button"
+                  className={`mini-pin-opt ${active ? "active" : ""}`}
+                  onClick={() => setMiniPinned(c.providerId, c.windowId)}
+                >
+                  <BrandIcon id={c.providerId} name={c.rawName} size={13} />
+                  <span className="mini-pin-lbl">{c.label}</span>
+                  {active && <span>✓</span>}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className="mini-pin-opt"
+              onClick={() => {
+                setMiniPickerOpen(false);
+                openPopover();
+              }}
+            >
+              <span>{lang === "en" ? "Open Full Panel ↗" : "打开完整面板 ↗"}</span>
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -558,7 +712,7 @@ export function MiniCapsule({
   return (
     <div
       ref={stripRef}
-      className={`dock-strip ${isVertical ? "vertical" : "horizontal"} ${ghostDimmed ? "ghosted" : ""}`}
+      className={`dock-strip ${isVertical ? "vertical" : "horizontal"} ${miniPickerOpen ? "picker-open" : ""} ${ghostDimmed ? "ghosted" : ""}`}
       onPointerDown={handleStripPointerDown}
       onPointerMove={handleStripPointerMove}
       onPointerUp={handleStripPointerUp}
@@ -571,6 +725,7 @@ export function MiniCapsule({
         dragOriginRef.current = null;
       }}
     >
+      <div className="dock-main-row">
       <div className="dock-grip" title={t.dockDragTip}>
         <svg
           width="10"
@@ -755,6 +910,28 @@ export function MiniCapsule({
 
         <button
           type="button"
+          className={`dock-btn ${config.capsuleMiniProvider || miniPickerOpen ? "active" : ""}`}
+          onClick={() => setMiniPickerOpen((v) => !v)}
+          title={
+            lang === "en"
+              ? "Pin which plan/window shows when minimized"
+              : "钉选缩小后固定显示的套餐/窗口"
+          }
+          aria-label="选择缩小后显示的套餐"
+        >
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+            <path
+              d="M9.8 2.5L13.5 6.2L11.2 8.5L11.7 11.3L10.3 12.7L7.5 9.9L3.5 13.9M6.1 8.5L3.3 5.7L4.7 4.3L7.5 4.8L9.8 2.5Z"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+
+        <button
+          type="button"
           className="dock-btn"
           onClick={toggleCapsuleMinimize}
           title={t.dockMinimizeTip}
@@ -777,6 +954,43 @@ export function MiniCapsule({
           </svg>
         </button>
       </div>
+      </div>
+
+      {miniPickerOpen && (
+        <div
+          className="mini-pin-menu"
+          role="menu"
+          aria-label={lang === "en" ? "Select minimized plan" : "选择缩小后显示的套餐"}
+          onMouseEnter={() => setControlsHovered(true)}
+          onMouseLeave={() => setControlsHovered(false)}
+        >
+          <button
+            type="button"
+            className={`mini-pin-opt ${!config.capsuleMiniProvider ? "active" : ""}`}
+            onClick={() => setMiniPinned(null, null)}
+          >
+            <span>{lang === "en" ? "Auto (Most Urgent)" : "自动最紧急"}</span>
+            {!config.capsuleMiniProvider && <span>✓</span>}
+          </button>
+          {miniChoices.map((c) => {
+            const active =
+              config.capsuleMiniProvider === c.providerId &&
+              config.capsuleMiniWindow === c.windowId;
+            return (
+              <button
+                key={`${c.providerId}:${c.windowId ?? ""}`}
+                type="button"
+                className={`mini-pin-opt ${active ? "active" : ""}`}
+                onClick={() => setMiniPinned(c.providerId, c.windowId)}
+              >
+                <BrandIcon id={c.providerId} name={c.rawName} size={13} />
+                <span className="mini-pin-lbl">{c.label}</span>
+                {active && <span>✓</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

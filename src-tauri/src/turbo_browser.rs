@@ -121,6 +121,7 @@ fn cookie_domain_needle_for(provider_id: &str) -> Option<&'static [u8]> {
         "muse-web" => Some(b"muse.ai"),
         "aliyun-coding" => Some(b"aliyun.com"),
         "volcengine-coding" => Some(b"volcengine.com"),
+        "vercel-web" => Some(b"vercel.com"),
         _ => None,
     }
 }
@@ -307,6 +308,7 @@ pub fn scan_local_ai_environment() -> Vec<String> {
             "muse-web",
             "aliyun-coding",
             "volcengine-coding",
+            "vercel-web",
         ];
         for prof in discover_chromium_profiles() {
             let ck_path = prof
@@ -336,17 +338,6 @@ pub fn scan_local_ai_environment() -> Vec<String> {
 fn default_turbo_user_data_dir() -> Option<PathBuf> {
     let p = dirs::data_local_dir()?.join("Turbo").join("User Data");
     p.join("Local State").is_file().then_some(p)
-}
-
-#[cfg(windows)]
-fn is_extension_in_default_turbo_profile() -> bool {
-    let Some(ud) = default_turbo_user_data_dir() else {
-        return false;
-    };
-    let pref = ud.join("Default").join("Preferences");
-    std::fs::read_to_string(pref)
-        .map(|s| s.contains("QuotaTray Turbo Sync") || s.contains("turbo-extension"))
-        .unwrap_or(false)
 }
 
 #[cfg(any(windows, test))]
@@ -638,6 +629,7 @@ pub async fn sync_headless_from_existing_turbo(
                         | "muse-web"
                         | "aliyun-coding"
                         | "volcengine-coding"
+                        | "vercel-web"
                 )
             })
             .cloned()
@@ -882,7 +874,7 @@ fn cdp_probe_expression_for(provider_id: &str) -> &'static str {
           } catch (_) {}
           return JSON.stringify({ url: location.href, domText: document.body ? document.body.innerText.slice(0, 12000) : '' });
         })()"#,
-        "volcengine-coding" | "aliyun-coding" => {
+        "volcengine-coding" | "aliyun-coding" | "vercel-web" => {
             r#"(() => {
               let txt = document.body ? document.body.innerText : '';
               try {
@@ -899,36 +891,164 @@ fn cdp_probe_expression_for(provider_id: &str) -> &'static str {
     }
 }
 
-/// Only used when the user explicitly clicks "打开网页登录 ↗" for an unauthenticated site.
-/// Configures `restore_on_startup: 1` so even session-only cookies (like Alibaba Cloud) persist to disk!
-pub fn open_url_in_turbo(url: &str) -> Result<String, String> {
-    let ext_dir = ensure_turbo_extension()?;
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginBrowserOption {
+    pub id: String,
+    pub label: String,
+    pub exe_path: Option<String>,
+}
 
-    if let Some(turbo_exe) = find_turbo_executable() {
-        let mut cmd = Command::new(&turbo_exe);
-        #[cfg(windows)]
-        let use_main = is_extension_in_default_turbo_profile();
-        #[cfg(not(windows))]
-        let use_main = false;
-
-        if !use_main {
-            let profile_dir = turbo_sync_profile_dir();
-            let def_dir = profile_dir.join("Default");
-            let _ = std::fs::create_dir_all(&def_dir);
-            let pref_path = def_dir.join("Preferences");
-            if !pref_path.exists() {
-                // `restore_on_startup: 1` instructs Chromium to persist session cookies to disk!
-                let _ = std::fs::write(&pref_path, r#"{"session":{"restore_on_startup":1}}"#);
+pub fn find_ego_executable() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(local) = dirs::data_local_dir() {
+            let p = local
+                .join("Citro Labs")
+                .join("ego")
+                .join("Application")
+                .join("ego.exe");
+            if p.is_file() {
+                return Some(p);
             }
-            cmd.arg(format!("--user-data-dir={}", profile_dir.display()))
-                .arg(format!("--load-extension={}", ext_dir.display()))
-                .arg("--no-first-run")
-                .arg("--no-default-browser-check");
         }
-        cmd.arg(url)
+        let fallback = PathBuf::from(r"C:\Program Files\Citro Labs\ego\Application\ego.exe");
+        if fallback.is_file() {
+            return Some(fallback);
+        }
+    }
+    None
+}
+
+pub fn find_chrome_executable() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut candidates = vec![
+            PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
+        ];
+        if let Some(local) = dirs::data_local_dir() {
+            candidates.push(
+                local
+                    .join("Google")
+                    .join("Chrome")
+                    .join("Application")
+                    .join("chrome.exe"),
+            );
+        }
+        candidates.into_iter().find(|p| p.is_file())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let p = PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        p.is_file().then_some(p)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        None
+    }
+}
+
+pub fn find_edge_executable() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut candidates = vec![
+            PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+            PathBuf::from(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+        ];
+        if let Some(local) = dirs::data_local_dir() {
+            candidates.push(
+                local
+                    .join("Microsoft")
+                    .join("Edge")
+                    .join("Application")
+                    .join("msedge.exe"),
+            );
+        }
+        candidates.into_iter().find(|p| p.is_file())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let p = PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge");
+        p.is_file().then_some(p)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        None
+    }
+}
+
+/// Lists browsers actually installed on this machine so the user can choose which one opens login pages.
+/// `ego` is placed first when installed because it keeps a clean shared user profile.
+pub fn list_available_login_browsers() -> Vec<LoginBrowserOption> {
+    let mut out = Vec::new();
+    if let Some(p) = find_ego_executable() {
+        out.push(LoginBrowserOption {
+            id: "ego".into(),
+            label: "ego 浏览器".into(),
+            exe_path: Some(p.display().to_string()),
+        });
+    }
+    if let Some(p) = find_turbo_executable() {
+        out.push(LoginBrowserOption {
+            id: "turbo".into(),
+            label: "Turbo 浏览器".into(),
+            exe_path: Some(p.display().to_string()),
+        });
+    }
+    if let Some(p) = find_chrome_executable() {
+        out.push(LoginBrowserOption {
+            id: "chrome".into(),
+            label: "Google Chrome".into(),
+            exe_path: Some(p.display().to_string()),
+        });
+    }
+    if let Some(p) = find_edge_executable() {
+        out.push(LoginBrowserOption {
+            id: "edge".into(),
+            label: "Microsoft Edge".into(),
+            exe_path: Some(p.display().to_string()),
+        });
+    }
+    out.push(LoginBrowserOption {
+        id: "system".into(),
+        label: "系统默认浏览器".into(),
+        exe_path: None,
+    });
+    out
+}
+
+/// Opens `url` directly inside the user-selected browser's **main window / default profile**
+/// (zero isolated `--user-data-dir`, zero forced extension loading).
+pub fn open_url_in_browser(url: &str, browser_id: &str) -> Result<String, String> {
+    let id = browser_id.trim().to_ascii_lowercase();
+    let exe_opt: Option<PathBuf> = match id.as_str() {
+        "ego" => Some(
+            find_ego_executable()
+                .ok_or_else(|| "未检测到本机 ego 浏览器安装路径".to_string())?,
+        ),
+        "turbo" => Some(
+            find_turbo_executable()
+                .ok_or_else(|| "未检测到本机 Turbo 浏览器安装路径".to_string())?,
+        ),
+        "chrome" => Some(
+            find_chrome_executable()
+                .ok_or_else(|| "未检测到本机 Google Chrome 安装路径".to_string())?,
+        ),
+        "edge" => Some(
+            find_edge_executable()
+                .ok_or_else(|| "未检测到本机 Microsoft Edge 安装路径".to_string())?,
+        ),
+        "system" => None,
+        other => return Err(format!("未知的浏览器选项: {other}")),
+    };
+
+    if let Some(exe) = exe_opt {
+        Command::new(&exe)
+            .arg(url)
             .spawn()
-            .map_err(|e| format!("拉起 Turbo 浏览器 ({}) 失败: {e}", turbo_exe.display()))?;
-        return Ok(turbo_exe.display().to_string());
+            .map_err(|e| format!("拉起浏览器 ({}) 失败: {e}", exe.display()))?;
+        return Ok(exe.display().to_string());
     }
 
     #[cfg(windows)]
@@ -936,7 +1056,7 @@ pub fn open_url_in_turbo(url: &str) -> Result<String, String> {
         Command::new("explorer.exe")
             .arg(url)
             .spawn()
-            .map_err(|e| format!("打开系统浏览器失败: {e}"))?;
+            .map_err(|e| format!("打开系统默认浏览器失败: {e}"))?;
         Ok("system-default".into())
     }
 
@@ -945,7 +1065,7 @@ pub fn open_url_in_turbo(url: &str) -> Result<String, String> {
         Command::new("open")
             .arg(url)
             .spawn()
-            .map_err(|e| format!("打开浏览器失败: {e}"))?;
+            .map_err(|e| format!("打开系统默认浏览器失败: {e}"))?;
         Ok("system-default".into())
     }
 
@@ -954,7 +1074,7 @@ pub fn open_url_in_turbo(url: &str) -> Result<String, String> {
         Command::new("xdg-open")
             .arg(url)
             .spawn()
-            .map_err(|e| format!("打开浏览器失败: {e}"))?;
+            .map_err(|e| format!("打开系统默认浏览器失败: {e}"))?;
         Ok("system-default".into())
     }
 }
@@ -1070,6 +1190,9 @@ pub fn ensure_turbo_extension() -> Result<PathBuf, String> {
       } else if (host.includes("aliyun.com")) {
         const domText = document.body ? document.body.innerText.slice(0, 20000) : "";
         if (domText.length > 40) push("aliyun-coding", "阿里云百炼 Coding Plan", { url: location.href, domText });
+      } else if (host.includes("vercel.com")) {
+        const domText = document.body ? document.body.innerText.slice(0, 20000) : "";
+        if (domText.length > 40) push("vercel-web", "Vercel", { url: location.href, domText });
       } else if (host.includes("claude.ai")) {
         const domText = document.body ? document.body.innerText.slice(0, 15000) : "";
         if (domText.length > 40) push("claude-web", "Claude Web", { url: location.href, domText });
@@ -1281,5 +1404,16 @@ mod tests {
             let v: Value = serde_json::from_str(&body).unwrap();
             assert_eq!(v["providerId"], "volcengine-coding");
         });
+    }
+
+    #[test]
+    fn login_browser_list_always_has_unique_ids_and_system_fallback() {
+        let list = list_available_login_browsers();
+        assert!(list.iter().any(|b| b.id == "system"));
+        let mut seen = std::collections::HashSet::new();
+        for b in &list {
+            assert!(seen.insert(b.id.clone()), "duplicate browser id: {}", b.id);
+        }
+        assert!(open_url_in_browser("https://example.com", "invalid-browser-xyz").is_err());
     }
 }

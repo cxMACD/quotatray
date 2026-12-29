@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import App from "./App";
 import { ProviderCard } from "./ProviderCard";
@@ -435,5 +435,137 @@ describe("QuotaTray Whitelist App Picker, Web Agents & Credits-Only Rules", () =
     rerender(<MiniCapsule snaps={[snap]} config={ringCfg} inTauri={false} />);
     expect(ringC.querySelectorAll(".dock-ring-gauge").length).toBe(0);
     expect(container).toBeTruthy();
+  });
+
+  it("prompts user to choose browser (including ego) instead of auto-launching Turbo on web login", async () => {
+    const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    vi.stubGlobal("__TAURI_INTERNALS__", {
+      invoke: async (cmd: string, args?: Record<string, unknown>) => {
+        calls.push({ cmd, args });
+        if (cmd === "list_login_browsers") {
+          return [
+            { id: "ego", label: "ego 浏览器", exePath: "C:\\ego.exe" },
+            { id: "edge", label: "Microsoft Edge", exePath: "C:\\msedge.exe" },
+            { id: "system", label: "系统默认浏览器", exePath: null },
+          ];
+        }
+        return "ok";
+      },
+    });
+
+    let remembered: string | null = null;
+    const aliyunErr: ProviderSnapshot = {
+      id: "aliyun-coding",
+      name: "阿里云 Coding Plan",
+      category: "codingPlan",
+      plan: null,
+      source: "web",
+      status: { kind: "error", message: "登录已过期" },
+      fetchedAt: Date.now(),
+      windows: [],
+    };
+    render(
+      <ProviderCard
+        snap={aliyunErr}
+        now={Date.now()}
+        warn={80}
+        critical={95}
+        displayMode="remaining"
+        preferredLoginBrowser={null}
+        onSavePreferredBrowser={(id) => {
+          remembered = id;
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("打开网页重登 ↗"));
+    const egoBtn = await screen.findByText("ego 浏览器");
+    fireEvent.click(screen.getByText(/记住我的选择/));
+    fireEvent.click(egoBtn);
+
+    expect(remembered).toBe("ego");
+    expect(
+      calls.some(
+        (c) =>
+          c.cmd === "open_web_login" &&
+          c.args?.providerId === "aliyun-coding" &&
+          c.args?.browserId === "ego",
+      ),
+    ).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("displays pinned plan/sub-window on minimized capsule and allows right-click switching", () => {
+    const snaps: ProviderSnapshot[] = [
+      {
+        id: "claude",
+        name: "Claude Code",
+        category: "cli",
+        plan: "Max",
+        source: "oauth",
+        status: { kind: "ok" },
+        fetchedAt: Date.now(),
+        windows: [{ id: "5h", label: "5 小时窗口", usedPercent: 98, resetsAt: null, windowSeconds: 18000, detail: null }],
+      },
+      {
+        id: "antigravity",
+        name: "Antigravity",
+        category: "ide",
+        plan: "Google AI Ultra",
+        source: "rpc",
+        status: { kind: "ok" },
+        fetchedAt: Date.now(),
+        windows: [
+          { id: "Gemini:5h", label: "5h (Gemini)", usedPercent: 20, resetsAt: null, windowSeconds: 18000, detail: null },
+          { id: "Gemini:weekly", label: "周限 (Gemini)", usedPercent: 72, resetsAt: null, windowSeconds: 604800, detail: null },
+        ],
+      },
+    ];
+    let currentCfg: Config = {
+      ...DEFAULT_CONFIG,
+      capsuleMinimized: true,
+      capsuleMiniProvider: "antigravity",
+      capsuleMiniWindow: "Gemini:weekly",
+      enabledApps: ["claude", "antigravity"],
+    };
+    const { rerender } = render(
+      <MiniCapsule
+        snaps={snaps}
+        config={currentCfg}
+        inTauri={false}
+        onUpdateConfig={(next) => {
+          currentCfg = next;
+        }}
+      />,
+    );
+
+    // Must show Antigravity Gemini:weekly remaining (28%), NOT Claude's urgent 2%!
+    expect(screen.getByText("28%")).toBeTruthy();
+
+    // Right-click opens quick switcher menu -> pick Claude Code 5h
+    fireEvent.contextMenu(screen.getByLabelText(/展开/));
+    fireEvent.click(screen.getByText(/Claude Code · 5 小时窗口/));
+    expect(currentCfg.capsuleMiniProvider).toBe("claude");
+    expect(currentCfg.capsuleMiniWindow).toBe("5h");
+
+    rerender(<MiniCapsule snaps={snaps} config={currentCfg} inTauri={false} />);
+    expect(screen.getByText("2%")).toBeTruthy();
+
+    // Expanded capsule also exposes a dedicated Pin button in dock-controls
+    const expandedCfg: Config = { ...currentCfg, capsuleMinimized: false };
+    rerender(
+      <MiniCapsule
+        snaps={snaps}
+        config={expandedCfg}
+        inTauri={false}
+        onUpdateConfig={(next) => {
+          currentCfg = next;
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("选择缩小后显示的套餐"));
+    fireEvent.click(screen.getByText(/Antigravity · 周限 \(Gemini\)/));
+    expect(currentCfg.capsuleMiniProvider).toBe("antigravity");
+    expect(currentCfg.capsuleMiniWindow).toBe("Gemini:weekly");
   });
 });
